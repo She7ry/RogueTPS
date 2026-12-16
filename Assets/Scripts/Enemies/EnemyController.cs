@@ -1,0 +1,170 @@
+using System.Collections.Generic;
+using RogueTPS.Characters;
+using RogueTPS.Game;
+using UnityEngine;
+
+namespace RogueTPS.Enemies
+{
+    /// <summary>
+    /// 敌人：直线追击玩家，被掩体挡住时向空的一侧绕开，贴近后近战攻击。
+    /// </summary>
+    [RequireComponent(typeof(CharacterController))]
+    public sealed class EnemyController : MonoBehaviour
+    {
+        private const float Gravity = -24f;
+
+        private static readonly List<EnemyController> All = new List<EnemyController>();
+
+        [SerializeField] private CharacterVisual visual;
+        [SerializeField] private float moveSpeed = 3.4f;
+        [SerializeField] private float turnSpeed = 540f;
+        [SerializeField] private float attackRange = 1.8f;
+        [SerializeField] private float attackDamage = 8f;
+        [SerializeField] private float attackInterval = 1.4f;
+        [SerializeField] private float attackHitDelay = 0.35f;
+        [SerializeField] private float separationRadius = 1.4f;
+        [SerializeField] private float probeDistance = 1.6f;
+        [SerializeField] private LayerMask obstacleMask = ~0;
+
+        private CharacterController _controller;
+        private EnemyHealth _health;
+        private float _verticalVelocity;
+        private float _attackCooldown;
+        private float _avoidTimer;
+        private float _avoidSide = 1f;
+
+        public float MoveSpeed
+        {
+            get => moveSpeed;
+            set => moveSpeed = value;
+        }
+
+        private void Awake()
+        {
+            _controller = GetComponent<CharacterController>();
+            _health = GetComponent<EnemyHealth>();
+            if (visual == null) visual = GetComponent<CharacterVisual>();
+
+            int playerLayer = LayerMask.NameToLayer("Player");
+            if (playerLayer >= 0 && obstacleMask.value == -1) obstacleMask = obstacleMask.value & ~(1 << playerLayer);
+        }
+
+        private void OnEnable()
+        {
+            All.Add(this);
+        }
+
+        private void OnDisable()
+        {
+            All.Remove(this);
+        }
+
+        private void Update()
+        {
+            if (_health != null && _health.IsDead) return;
+
+            GameDirector game = GameDirector.Instance;
+            Transform target = game != null ? game.PlayerTransform : null;
+            bool canAct = game != null
+                && game.CurrentPhase == GameDirector.Phase.Fighting
+                && target != null
+                && game.PlayerHealth != null
+                && !game.PlayerHealth.IsDead;
+
+            bool grounded = _controller.isGrounded;
+            if (grounded && _verticalVelocity < 0f) _verticalVelocity = -2f;
+            float dt = Mathf.Min(Time.deltaTime, 0.05f);
+            _verticalVelocity += Gravity * dt;
+
+            Vector3 toTarget = target != null ? target.position - transform.position : Vector3.zero;
+            toTarget.y = 0f;
+            float distance = toTarget.magnitude;
+            Vector3 wish = Vector3.zero;
+
+            if (canAct)
+            {
+                Vector3 direction = distance > 0.01f ? toTarget / distance : transform.forward;
+                if (distance > attackRange)
+                {
+                    wish = Steer(direction) * moveSpeed + Separation() * moveSpeed * 0.6f;
+                    RotateTowards(wish.sqrMagnitude > 0.01f ? wish : direction);
+                }
+                else
+                {
+                    RotateTowards(direction);
+                    _attackCooldown -= Time.deltaTime;
+                    if (_attackCooldown <= 0f)
+                    {
+                        _attackCooldown = attackInterval;
+                        if (visual != null) visual.PlayPunch();
+                        Invoke(nameof(DealDamage), attackHitDelay);
+                    }
+                }
+            }
+
+            _controller.Move((wish + Vector3.up * _verticalVelocity) * dt);
+            if (visual != null) visual.TickLocomotion(grounded, wish.magnitude, _verticalVelocity);
+        }
+
+        private void DealDamage()
+        {
+            if (_health != null && _health.IsDead) return;
+            GameDirector game = GameDirector.Instance;
+            if (game == null || game.PlayerTransform == null || game.PlayerHealth == null) return;
+
+            Vector3 to = game.PlayerTransform.position - transform.position;
+            to.y = 0f;
+            if (to.magnitude <= attackRange + 0.4f) game.PlayerHealth.TakeDamage(attackDamage);
+        }
+
+        private Vector3 Steer(Vector3 desired)
+        {
+            _avoidTimer -= Time.deltaTime;
+            Vector3 origin = transform.position + Vector3.up * 0.6f;
+            if (!Physics.Raycast(origin, desired, probeDistance, obstacleMask, QueryTriggerInteraction.Ignore))
+                return desired;
+
+            if (_avoidTimer <= 0f)
+            {
+                // 被挡住：看左右哪边更空，就往哪边绕，并保持一小段时间避免来回抖。
+                float left = FreeDistance(origin, Quaternion.Euler(0f, -50f, 0f) * desired);
+                float right = FreeDistance(origin, Quaternion.Euler(0f, 50f, 0f) * desired);
+                _avoidSide = right >= left ? 1f : -1f;
+                _avoidTimer = 0.7f;
+            }
+            return Quaternion.Euler(0f, 60f * _avoidSide, 0f) * desired;
+        }
+
+        private float FreeDistance(Vector3 origin, Vector3 direction)
+        {
+            float max = probeDistance * 2f;
+            return Physics.Raycast(origin, direction, out RaycastHit hit, max, obstacleMask, QueryTriggerInteraction.Ignore)
+                ? hit.distance
+                : max;
+        }
+
+        private Vector3 Separation()
+        {
+            Vector3 push = Vector3.zero;
+            foreach (var other in All)
+            {
+                if (other == this) continue;
+                Vector3 away = transform.position - other.transform.position;
+                away.y = 0f;
+                float d = away.magnitude;
+                if (d < separationRadius && d > 0.001f) push += away / d * (1f - d / separationRadius);
+            }
+            return push;
+        }
+
+        private void RotateTowards(Vector3 direction)
+        {
+            direction.y = 0f;
+            if (direction.sqrMagnitude < 0.0001f) return;
+            transform.rotation = Quaternion.RotateTowards(
+                transform.rotation,
+                Quaternion.LookRotation(direction),
+                turnSpeed * Time.deltaTime);
+        }
+    }
+}

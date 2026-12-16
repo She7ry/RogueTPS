@@ -1,0 +1,45 @@
+using System;
+using UnityEngine;
+
+namespace RogueTPS.Player
+{
+    public sealed class PlayerHealth : MonoBehaviour
+    {
+        [SerializeField] private float maxHealth = 100f;
+
+        public float Health { get; private set; }
+        public float MaxHealth => maxHealth;
+        public bool IsDead => Health <= 0f;
+
+        /// <summary>参数：当前生命、最大生命。</summary>
+        public event Action<float, float> Changed;
+        public event Action Died;
+
+        private void Awake()
+        {
+            Health = maxHealth;
+        }
+
+        public void TakeDamage(float amount)
+        {
+            if (IsDead || amount <= 0f) return;
+            Health = Mathf.Max(0f, Health - amount);
+            Changed?.Invoke(Health, maxHealth);
+            if (Health <= 0f) Died?.Invoke();
+        }
+
+        public void Heal(float amount)
+        {
+            if (IsDead || amount <= 0f) return;
+            Health = Mathf.Min(maxHealth, Health + amount);
+            Changed?.Invoke(Health, maxHealth);
+        }
+
+        public void AddMaxHealth(float amount, bool healFull)
+        {
+            maxHealth += amount;
+            Health = healFull ? maxHealth : Mathf.Min(maxHealth, Health + amount);
+            Changed?.Invoke(Health, maxHealth);
+        }
+    }
+}
