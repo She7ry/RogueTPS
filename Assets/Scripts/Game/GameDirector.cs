@@ -1,4 +1,5 @@
 using RogueTPS.Arena;
+using RogueTPS.Audio;
 using RogueTPS.Cameras;
 using RogueTPS.Inputs;
 using RogueTPS.Player;
@@ -28,6 +29,7 @@ namespace RogueTPS.Game
         [SerializeField] private TpsCameraRig cameraRig;
         [SerializeField] private HudController hud;
         [SerializeField] private GameObject playerPrefab;
+        [SerializeField] private float hurtShake = 0.25f;
 
         private float _phaseTimer;
         private UpgradeDefinition[] _offer;
@@ -67,6 +69,7 @@ namespace RogueTPS.Game
             CurrentPhase = Phase.Intro;
             _phaseTimer = 1.5f;
             SetCursorLocked(true);
+            SfxPlayer.PlayBgmLoop();
         }
 
         private void Update()
@@ -114,6 +117,7 @@ namespace RogueTPS.Game
             if (index < 0 || index >= _offer.Length) return;
 
             ApplyUpgrade(_offer[index]);
+            SfxPlayer.PlayUpgrade();
             _offer = null;
             Time.timeScale = 1f;
             GameInput.GameplayEnabled = true;
@@ -186,7 +190,17 @@ namespace RogueTPS.Game
                 if (PlayerController != null) PlayerController.SetCamera(cameraRig.transform);
                 if (PlayerWeapon != null) PlayerWeapon.SetAimCamera(cameraRig.GetComponent<Camera>());
             }
-            if (PlayerHealth != null) PlayerHealth.Died += OnPlayerDied;
+            if (PlayerHealth != null)
+            {
+                PlayerHealth.Died += OnPlayerDied;
+                PlayerHealth.Damaged += OnPlayerDamaged;
+            }
+        }
+
+        /// <summary>玩家受伤时震屏一次；幅度在 TpsCameraRig 里 0.3 秒内衰减到 0。</summary>
+        private void OnPlayerDamaged(float amount)
+        {
+            if (cameraRig != null) cameraRig.AddShake(hurtShake);
         }
 
         private void OnPlayerDied()

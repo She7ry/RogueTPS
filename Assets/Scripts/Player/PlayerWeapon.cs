@@ -1,3 +1,4 @@
+using RogueTPS.Audio;
 using RogueTPS.Characters;
 using RogueTPS.Enemies;
 using RogueTPS.Fx;
@@ -22,6 +23,7 @@ namespace RogueTPS.Player
         [SerializeField] private float critMultiplier = 2f;
         [SerializeField] private int multishot = 1;
         [SerializeField] private float lifeOnKill;
+        [SerializeField] private float knockbackImpulse = 2.5f;
         [SerializeField] private LayerMask hitMask = ~0;
 
         private PlayerHealth _health;
@@ -93,7 +95,13 @@ namespace RogueTPS.Player
                     if (enemy != null)
                     {
                         bool crit = Random.value < critChance;
-                        enemy.TakeDamage(crit ? damage * critMultiplier : damage, hit.point);
+                        float dealt = crit ? damage * critMultiplier : damage;
+                        enemy.TakeDamage(dealt, hit.point);
+                        DamageText.Spawn(hit.point + Vector3.up * 0.35f, dealt, crit);
+
+                        var enemyController = hit.collider.GetComponentInParent<EnemyController>();
+                        if (enemyController != null) enemyController.ApplyKnockback(dir * knockbackImpulse);
+
                         if (enemy.IsDead && lifeOnKill > 0f && _health != null) _health.Heal(lifeOnKill);
                     }
                     ImpactFlash.Spawn(hit.point - dir * 0.05f, 0.12f);
@@ -103,6 +111,7 @@ namespace RogueTPS.Player
 
             ImpactFlash.Spawn(muzzle + baseDir * 0.15f, 0.22f);
             if (visual != null) visual.PlayShoot();
+            SfxPlayer.PlayShoot();
         }
 
         private Vector3 GetAimPoint()

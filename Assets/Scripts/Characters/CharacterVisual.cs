@@ -24,16 +24,68 @@ namespace RogueTPS.Characters
         [SerializeField] private string hitState = "CharacterArmature|HitReact";
         [SerializeField] private string punchState = "CharacterArmature|Punch";
         [SerializeField] private string deathState = "CharacterArmature|Death";
+        [SerializeField] private float flashDuration = 0.1f;
+        [SerializeField] private Color flashColor = Color.white;
+
+        private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
 
         private Animator _animator;
         private string _currentState;
         private float _oneShotTimer;
         private bool _dead;
 
+        private Renderer[] _renderers;
+        private MaterialPropertyBlock _block;
+        private float _flashTimer;
+        private bool _flashing;
+
         private void Awake()
         {
             _animator = GetComponent<Animator>();
+            _renderers = GetComponentsInChildren<Renderer>(true);
+            _block = new MaterialPropertyBlock();
             ShowOnlyWeapon(weaponName);
+        }
+
+        /// <summary>
+        /// 受击白闪：只在渲染器上挂 MaterialPropertyBlock 临时改 _BaseColor，
+        /// 不碰共享材质（角色材质是 FBX 内嵌资产），也不新建材质。
+        /// </summary>
+        public void PlayFlash()
+        {
+            if (_renderers == null || _block == null) return;
+
+            _flashTimer = flashDuration;
+            if (_flashing) return;
+
+            _flashing = true;
+            _block.SetColor(BaseColorId, flashColor);
+            for (int i = 0; i < _renderers.Length; i++)
+            {
+                Renderer renderer = _renderers[i];
+                if (renderer != null) renderer.SetPropertyBlock(_block);
+            }
+        }
+
+        private void Update()
+        {
+            if (!_flashing) return;
+
+            _flashTimer -= Time.deltaTime;
+            if (_flashTimer > 0f) return;
+            ClearFlash();
+        }
+
+        /// <summary>清掉属性块，渲染器回到共享材质自己的颜色。</summary>
+        private void ClearFlash()
+        {
+            _flashing = false;
+            _flashTimer = 0f;
+            for (int i = 0; i < _renderers.Length; i++)
+            {
+                Renderer renderer = _renderers[i];
+                if (renderer != null) renderer.SetPropertyBlock(null);
+            }
         }
 
         public void ShowOnlyWeapon(string name)

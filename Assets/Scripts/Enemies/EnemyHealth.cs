@@ -1,4 +1,5 @@
 using System;
+using RogueTPS.Audio;
 using RogueTPS.Characters;
 using UnityEngine;
 
@@ -34,6 +35,8 @@ namespace RogueTPS.Enemies
         {
             if (IsDead || amount <= 0f) return;
             Health -= amount;
+            SfxPlayer.PlayHit();
+            if (visual != null) visual.PlayFlash();
             if (Health <= 0f)
             {
                 Health = 0f;
@@ -47,6 +50,7 @@ namespace RogueTPS.Enemies
 
         private void Die()
         {
+            SfxPlayer.PlayKill();
             if (_collider != null) _collider.enabled = false;
             if (visual != null) visual.PlayDeath();
             Died?.Invoke(this);

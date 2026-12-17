@@ -20,10 +20,21 @@ namespace RogueTPS.Cameras
         [SerializeField] private float edgeZone = 0.04f;
         [SerializeField] private float collisionRadius = 0.25f;
         [SerializeField] private LayerMask collisionMask = ~0;
+        [SerializeField] private float shakeDuration = 0.3f;
+        [SerializeField] private float shakeFrequency = 28f;
 
         private float _yaw;
         private float _pitch = 8f;
         private float _currentDistance = 5.2f;
+        private float _shakeTimeLeft;
+        private float _shakeAmplitude;
+        private Vector3 _shakeOffset;
+
+        /// <summary>当前震屏偏移（相机本地空间：x 右、y 上、z 前）。没在震时恒为 0。</summary>
+        public Vector3 ShakeOffset => _shakeOffset;
+
+        /// <summary>震屏剩余时间（秒）。</summary>
+        public float ShakeTimeLeft => _shakeTimeLeft;
 
         private void Awake()
         {
@@ -31,6 +42,41 @@ namespace RogueTPS.Cameras
 
             int playerLayer = LayerMask.NameToLayer("Player");
             if (playerLayer >= 0 && collisionMask.value == -1) collisionMask = collisionMask.value & ~(1 << playerLayer);
+        }
+
+        /// <summary>加一次震屏：amplitude 是起始偏移幅度（米），在 shakeDuration 内线性衰减到 0。</summary>
+        public void AddShake(float amplitude)
+        {
+            if (amplitude <= 0f) return;
+            _shakeAmplitude = Mathf.Max(_shakeAmplitude, amplitude);
+            _shakeTimeLeft = shakeDuration;
+        }
+
+        /// <summary>
+        /// 抖动偏移的衰减。放在最前面：就算没有跟随目标，震屏也会按时消掉。
+        /// 用不受时间缩放影响的增量——选增益时时间停住，震屏不会卡住不消。
+        /// </summary>
+        private void UpdateShake()
+        {
+            if (_shakeTimeLeft <= 0f)
+            {
+                _shakeOffset = Vector3.zero;
+                _shakeAmplitude = 0f;
+                return;
+            }
+
+            _shakeTimeLeft -= Time.unscaledDeltaTime;
+            if (_shakeTimeLeft <= 0f)
+            {
+                _shakeTimeLeft = 0f;
+                _shakeAmplitude = 0f;
+                _shakeOffset = Vector3.zero;
+                return;
+            }
+
+            float remaining = _shakeTimeLeft / Mathf.Max(0.0001f, shakeDuration);
+            float time = Time.unscaledTime * shakeFrequency;
+            _shakeOffset = new Vector3(Mathf.Sin(time), Mathf.Cos(time * 1.31f), 0f) * (_shakeAmplitude * remaining);
         }
 
         public void SetTarget(Transform value)
@@ -42,6 +88,7 @@ namespace RogueTPS.Cameras
 
         private void LateUpdate()
         {
+            UpdateShake();
             if (target == null) return;
 
             if (GameInput.GameplayEnabled)
@@ -70,7 +117,7 @@ namespace RogueTPS.Cameras
                 ? allowed
                 : Mathf.Lerp(_currentDistance, allowed, 1f - Mathf.Exp(-12f * Time.deltaTime));
 
-            transform.SetPositionAndRotation(pivot + dirNormalized * _currentDistance, rotation);
+            transform.SetPositionAndRotation(pivot + dirNormalized * _currentDistance + rotation * _shakeOffset, rotation);
         }
 
         /// <summary>鼠标没被锁定时的补救：鼠标停在画面左/右边缘，镜头继续往那边转。</summary>

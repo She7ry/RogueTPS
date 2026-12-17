@@ -25,6 +25,8 @@ namespace RogueTPS.Enemies
         [SerializeField] private float separationRadius = 1.4f;
         [SerializeField] private float probeDistance = 1.6f;
         [SerializeField] private LayerMask obstacleMask = ~0;
+        [SerializeField] private float knockbackDamping = 8f;
+        [SerializeField] private float maxKnockbackSpeed = 6f;
 
         private CharacterController _controller;
         private EnemyHealth _health;
@@ -32,11 +34,24 @@ namespace RogueTPS.Enemies
         private float _attackCooldown;
         private float _avoidTimer;
         private float _avoidSide = 1f;
+        private Vector3 _knockbackVelocity;
 
         public float MoveSpeed
         {
             get => moveSpeed;
             set => moveSpeed = value;
+        }
+
+        /// <summary>当前击退速度（米/秒）。</summary>
+        public Vector3 KnockbackVelocity => _knockbackVelocity;
+
+        /// <summary>受击击退：叠加一个冲量速度（只取水平分量），之后在 Update 里衰减。</summary>
+        public void ApplyKnockback(Vector3 impulse)
+        {
+            impulse.y = 0f;
+            _knockbackVelocity += impulse;
+            if (_knockbackVelocity.magnitude > maxKnockbackSpeed)
+                _knockbackVelocity = _knockbackVelocity.normalized * maxKnockbackSpeed;
         }
 
         private void Awake()
@@ -102,7 +117,14 @@ namespace RogueTPS.Enemies
                 }
             }
 
-            _controller.Move((wish + Vector3.up * _verticalVelocity) * dt);
+            // 击退冲量：指数衰减，叠在寻路速度上一起移动。
+            if (_knockbackVelocity.sqrMagnitude > 0.0001f)
+            {
+                _knockbackVelocity *= Mathf.Exp(-knockbackDamping * dt);
+                if (_knockbackVelocity.sqrMagnitude < 0.0004f) _knockbackVelocity = Vector3.zero;
+            }
+
+            _controller.Move((wish + Vector3.up * _verticalVelocity + _knockbackVelocity) * dt);
             if (visual != null) visual.TickLocomotion(grounded, wish.magnitude, _verticalVelocity);
         }
 
