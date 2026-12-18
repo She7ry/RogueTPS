@@ -1,6 +1,9 @@
+using System;
+using System.Collections.Generic;
 using RogueTPS.Arena;
 using RogueTPS.Audio;
 using RogueTPS.Cameras;
+using RogueTPS.Characters;
 using RogueTPS.Inputs;
 using RogueTPS.Player;
 using RogueTPS.UI;
@@ -30,9 +33,14 @@ namespace RogueTPS.Game
         [SerializeField] private HudController hud;
         [SerializeField] private GameObject playerPrefab;
         [SerializeField] private float hurtShake = 0.25f;
+        [SerializeField] private int rerollsPerRun = 3;
 
         private float _phaseTimer;
         private UpgradeDefinition[] _offer;
+        private CharacterVisual _visual;
+        private ConditionalBuffs _conditionalBuffs;
+        private List<UpgradeDefinition> _forcedOffer;
+        private static readonly UpgradeDefinition[] NoOffer = new UpgradeDefinition[0];
 
         public static GameDirector Instance { get; private set; }
 
@@ -45,9 +53,28 @@ namespace RogueTPS.Game
         public int Wave { get; private set; }
         public int EnemiesRemaining => spawner != null ? spawner.Pending + spawner.Alive : 0;
 
+        /// <summary>当前武器的模型名，和 CharacterVisual.WeaponNames / WeaponCatalog.All[i].Name 是同一套名字。</summary>
+        public string CurrentWeaponName { get; private set; } = "AK";
+
+        /// <summary>当前武器的数值表；名字对不上时为 null。</summary>
+        public WeaponDefinition CurrentWeapon => WeaponCatalog.Find(CurrentWeaponName);
+
+        /// <summary>本局还能重掷几次。</summary>
+        public int RerollsRemaining { get; private set; }
+
+        /// <summary>当前三选一的候选（只读）；没在发牌时是空列表，不会是 null。</summary>
+        public IReadOnlyList<UpgradeDefinition> CurrentOffer => _offer != null ? _offer : NoOffer;
+
+        /// <summary>当前是否正显示着三选一面板。</summary>
+        public bool IsOfferingUpgrades => _offer != null;
+
+        /// <summary>条件型增益的运行时（挂在玩家物体上）；玩家没生成时为 null。</summary>
+        public ConditionalBuffs ConditionalBuffs => _conditionalBuffs;
+
         private void Awake()
         {
             Instance = this;
+            RerollsRemaining = Mathf.Max(0, rerollsPerRun);
             if (arena == null) arena = GetComponent<ArenaBuilder>();
             if (spawner == null) spawner = GetComponent<WaveSpawner>();
             if (hud == null) hud = GetComponent<HudController>();
@@ -138,10 +165,69 @@ namespace RogueTPS.Game
 
         private void OfferUpgrades()
         {
-            _offer = UpgradeCatalog.PickRandom(3).ToArray();
+            _offer = NextOffer();
             Time.timeScale = 0f;
             GameInput.GameplayEnabled = false;
             SetCursorLocked(false);
+            if (hud != null) hud.ShowUpgrades(_offer);
+        }
+
+        /// <summary>发牌：优先用测试强制指定的候选，否则按稀有度权重抽 3 张（当前已经拿着的枪不出）。</summary>
+        private UpgradeDefinition[] NextOffer()
+        {
+            if (_forcedOffer != null && _forcedOffer.Count > 0)
+            {
+                UpgradeDefinition[] forced = _forcedOffer.ToArray();
+                _forcedOffer = null;
+                return forced;
+            }
+
+            var exclude = new List<UpgradeDefinition>();
+            UpgradeDefinition currentCard = UpgradeCatalog.FindWeaponCard(CurrentWeaponName);
+            if (currentCard != null) exclude.Add(currentCard);
+            return UpgradeCatalog.PickRandom(3, exclude).ToArray();
+        }
+
+        /// <summary>
+        /// 重掷当前的三选一：每局只有 RerollsRemaining 次（rerollsPerRun 默认 3 次）。
+        /// 成功返回 true：候选换成新的一批（不含上一批，也不含当前已经拿着的枪），剩余次数减 1。
+        /// 返回 false：没有剩余次数、当前不在选卡阶段、或没有可换的候选——这三种情况都不扣次数。
+        /// </summary>
+        public bool RerollUpgrades()
+        {
+            if (RerollsRemaining <= 0) return false;
+            if (CurrentPhase != Phase.Upgrade || _offer == null) return false;
+
+            var exclude = new List<UpgradeDefinition>(_offer);
+            UpgradeDefinition currentCard = UpgradeCatalog.FindWeaponCard(CurrentWeaponName);
+            if (currentCard != null && !exclude.Contains(currentCard)) exclude.Add(currentCard);
+
+            List<UpgradeDefinition> next = UpgradeCatalog.PickRandom(3, exclude);
+            if (next.Count == 0) return false;
+
+            _offer = next.ToArray();
+            RerollsRemaining--;
+            if (hud != null) hud.ShowUpgrades(_offer);
+            return true;
+        }
+
+        /// <summary>
+        /// 自动化测试用：把候选换成指定的几张，不消耗重掷次数。
+        /// 正在显示候选时立即替换并刷新界面；否则留给下一次发牌。
+        /// </summary>
+        public void ForceOfferForTest(IReadOnlyList<UpgradeDefinition> offer)
+        {
+            if (offer == null || offer.Count == 0) return;
+
+            if (_offer == null)
+            {
+                _forcedOffer = new List<UpgradeDefinition>(offer);
+                return;
+            }
+
+            var copy = new UpgradeDefinition[offer.Count];
+            for (int i = 0; i < offer.Count; i++) copy[i] = offer[i];
+            _offer = copy;
             if (hud != null) hud.ShowUpgrades(_offer);
         }
 
@@ -170,7 +256,42 @@ namespace RogueTPS.Game
                 case UpgradeEffect.LifeOnKill:
                     if (PlayerWeapon != null) PlayerWeapon.LifeOnKill += upgrade.Value;
                     break;
+                case UpgradeEffect.Weapon:
+                    ApplyWeapon(upgrade.Weapon);
+                    break;
+                case UpgradeEffect.LowHealthDamage:
+                    if (_conditionalBuffs != null) _conditionalBuffs.AddLowHealthDamage(upgrade.Value);
+                    break;
+                case UpgradeEffect.KillFrenzy:
+                    if (_conditionalBuffs != null) _conditionalBuffs.AddKillFrenzy(upgrade.Value);
+                    break;
             }
+        }
+
+        /// <summary>
+        /// 武器卡：按数值表整项改写枪的伤害 / 射速 / 射程 / 散布 / 击退，并切到同名模型。
+        /// 暴击率、多重射击、击杀回血是增益叠出来的，换枪不动。
+        /// </summary>
+        private void ApplyWeapon(WeaponDefinition weapon)
+        {
+            if (weapon == null) return;
+            if (_visual != null && !_visual.HasWeapon(weapon.Name))
+            {
+                Debug.LogWarning($"[GameDirector] 预制体里没有武器模型 {weapon.Name}，本次换枪跳过。");
+                return;
+            }
+
+            if (PlayerWeapon != null)
+            {
+                PlayerWeapon.Damage = weapon.Damage;
+                PlayerWeapon.FireRate = weapon.FireRate;
+                PlayerWeapon.Range = weapon.Range;
+                PlayerWeapon.SpreadDegrees = weapon.SpreadDegrees;
+                PlayerWeapon.KnockbackImpulse = weapon.KnockbackImpulse;
+            }
+
+            if (_visual != null) _visual.ShowOnlyWeapon(weapon.Name);
+            CurrentWeaponName = weapon.Name;
         }
 
         private void SpawnPlayer()
@@ -183,6 +304,14 @@ namespace RogueTPS.Game
             PlayerHealth = go.GetComponent<PlayerHealth>();
             PlayerController = go.GetComponent<PlayerController>();
             PlayerWeapon = go.GetComponent<PlayerWeapon>();
+
+            _visual = go.GetComponent<CharacterVisual>();
+            if (_visual != null && !string.IsNullOrEmpty(_visual.CurrentWeaponName)) CurrentWeaponName = _visual.CurrentWeaponName;
+
+            // 条件型增益的运行时挂在玩家物体上，不改预制体。
+            _conditionalBuffs = go.GetComponent<ConditionalBuffs>();
+            if (_conditionalBuffs == null) _conditionalBuffs = go.AddComponent<ConditionalBuffs>();
+            _conditionalBuffs.Bind(PlayerWeapon, PlayerHealth);
 
             if (cameraRig != null)
             {

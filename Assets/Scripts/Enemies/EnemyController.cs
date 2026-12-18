@@ -7,6 +7,7 @@ namespace RogueTPS.Enemies
 {
     /// <summary>
     /// 敌人：直线追击玩家，被掩体挡住时向空的一侧绕开，贴近后近战攻击。
+    /// 挂了 EnemyBrainBase（远程 / 自爆）时只负责重力、击退和移动，方向与攻击由外部 AI 决定。
     /// </summary>
     [RequireComponent(typeof(CharacterController))]
     public sealed class EnemyController : MonoBehaviour
@@ -27,6 +28,7 @@ namespace RogueTPS.Enemies
         [SerializeField] private LayerMask obstacleMask = ~0;
         [SerializeField] private float knockbackDamping = 8f;
         [SerializeField] private float maxKnockbackSpeed = 6f;
+        [SerializeField] private float knockbackScale = 1f;
 
         private CharacterController _controller;
         private EnemyHealth _health;
@@ -35,11 +37,42 @@ namespace RogueTPS.Enemies
         private float _avoidTimer;
         private float _avoidSide = 1f;
         private Vector3 _knockbackVelocity;
+        private EnemyBrainBase _brain;
 
         public float MoveSpeed
         {
             get => moveSpeed;
             set => moveSpeed = value;
+        }
+
+        /// <summary>近战伤害（刷怪时按配表倍率设置）。</summary>
+        public float AttackDamage
+        {
+            get => attackDamage;
+            set => attackDamage = value;
+        }
+
+        /// <summary>击退倍率：1 = 和原来一样，越小越推不动（重装 / Boss 用）。</summary>
+        public float KnockbackScale
+        {
+            get => knockbackScale;
+            set => knockbackScale = Mathf.Max(0f, value);
+        }
+
+        /// <summary>是否已交给外部 AI（远程 / 自爆）接管。</summary>
+        public bool HasBrain => _brain != null;
+
+        /// <summary>把方向与攻击交给外部 AI；传 null 恢复自带近战。</summary>
+        public void SetBrain(EnemyBrainBase brain)
+        {
+            _brain = brain;
+        }
+
+        /// <summary>朝指定方向走的水平速度：被掩体挡住时绕开，并和同伴保持间距。外部 AI 也用这个。</summary>
+        public Vector3 GetChaseVelocity(Vector3 direction)
+        {
+            if (direction.sqrMagnitude < 0.0001f) return Separation() * moveSpeed * 0.6f;
+            return Steer(direction) * moveSpeed + Separation() * moveSpeed * 0.6f;
         }
 
         /// <summary>当前击退速度（米/秒）。</summary>
@@ -49,7 +82,7 @@ namespace RogueTPS.Enemies
         public void ApplyKnockback(Vector3 impulse)
         {
             impulse.y = 0f;
-            _knockbackVelocity += impulse;
+            _knockbackVelocity += impulse * knockbackScale;
             if (_knockbackVelocity.magnitude > maxKnockbackSpeed)
                 _knockbackVelocity = _knockbackVelocity.normalized * maxKnockbackSpeed;
         }
@@ -99,7 +132,12 @@ namespace RogueTPS.Enemies
             if (canAct)
             {
                 Vector3 direction = distance > 0.01f ? toTarget / distance : transform.forward;
-                if (distance > attackRange)
+                if (_brain != null && _brain.isActiveAndEnabled)
+                {
+                    wish = _brain.Think(dt, target, out Vector3 faceDirection);
+                    RotateTowards(faceDirection);
+                }
+                else if (distance > attackRange)
                 {
                     wish = Steer(direction) * moveSpeed + Separation() * moveSpeed * 0.6f;
                     RotateTowards(wish.sqrMagnitude > 0.01f ? wish : direction);
@@ -123,6 +161,9 @@ namespace RogueTPS.Enemies
                 _knockbackVelocity *= Mathf.Exp(-knockbackDamping * dt);
                 if (_knockbackVelocity.sqrMagnitude < 0.0004f) _knockbackVelocity = Vector3.zero;
             }
+
+            // 外部 AI 可能在这一帧把自己引爆 / 杀死（Die 会禁用 CharacterController），这时不能再 Move。
+            if (_health != null && _health.IsDead) return;
 
             _controller.Move((wish + Vector3.up * _verticalVelocity + _knockbackVelocity) * dt);
             if (visual != null) visual.TickLocomotion(grounded, wish.magnitude, _verticalVelocity);

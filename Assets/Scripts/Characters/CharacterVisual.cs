@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace RogueTPS.Characters
@@ -10,11 +11,17 @@ namespace RogueTPS.Characters
     [RequireComponent(typeof(Animator))]
     public sealed class CharacterVisual : MonoBehaviour
     {
-        private static readonly string[] WeaponNames =
+        private static readonly string[] WeaponModelNames =
         {
             "AK", "GrenadeLauncher", "Knife_1", "Knife_2", "Pistol", "Revolver", "Revolver_Small",
             "RocketLauncher", "ShortCannon", "Shotgun", "Shovel", "SMG", "Sniper", "Sniper_2"
         };
+
+        /// <summary>预制体里 14 把枪的模型名（WeaponCatalog 的数值表用的是同一套名字）。</summary>
+        public static IReadOnlyList<string> WeaponNames => WeaponModelNames;
+
+        /// <summary>当前显示的武器模型名。</summary>
+        public string CurrentWeaponName => weaponName;
 
         [SerializeField] private string weaponName = "AK";
         [SerializeField] private string idleState = "CharacterArmature|Idle";
@@ -88,11 +95,21 @@ namespace RogueTPS.Characters
             }
         }
 
+        /// <summary>预制体里有没有这把枪的模型。</summary>
+        public bool HasWeapon(string name)
+        {
+            return !string.IsNullOrEmpty(name) && Array.IndexOf(WeaponModelNames, name) >= 0;
+        }
+
         public void ShowOnlyWeapon(string name)
         {
+            // 名字不在表里就保持现状：照旧逻辑会把 14 把枪全部隐藏，角色手上就没有枪了。
+            if (!HasWeapon(name)) return;
+
+            weaponName = name;
             foreach (var t in GetComponentsInChildren<Transform>(true))
             {
-                if (Array.IndexOf(WeaponNames, t.name) < 0) continue;
+                if (Array.IndexOf(WeaponModelNames, t.name) < 0) continue;
                 t.gameObject.SetActive(t.name == name);
             }
         }

@@ -71,6 +71,10 @@ PrefabInstance:
         type: 3}
       insertIndex: -1
       addedObject: {fileID: 7170080496729798121}
+    - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 0d4a46bd06e2408498fe724afea95ae5,
+        type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 2717893340121951435}
   m_SourcePrefab: {fileID: 100100000, guid: 0d4a46bd06e2408498fe724afea95ae5, type: 3}
 --- !u!1 &4596939395819742254 stripped
 GameObject:
@@ -93,9 +97,23 @@ BoxCollider:
     serializedVersion: 2
     m_Bits: 0
   m_LayerOverridePriority: 0
-  m_IsTrigger: 0
+  m_IsTrigger: 1
   m_ProvidesContacts: 0
   m_Enabled: 1
   serializedVersion: 3
   m_Size: {x: 0.007857073, y: 0.0036860039, z: 0.00673149}
   m_Center: {x: -0.0000044577755, y: -1.1641532e-10, z: 0.0033216525}
+--- !u!114 &2717893340121951435
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4596939395819742254}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ce3df69ad70c783458a61d10e6d573a4, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  healAmount: 25
+  pickupRadius: 1.5

@@ -3,6 +3,7 @@ using RogueTPS.Characters;
 using RogueTPS.Enemies;
 using RogueTPS.Fx;
 using RogueTPS.Inputs;
+using RogueTPS.Props;
 using UnityEngine;
 
 namespace RogueTPS.Player
@@ -39,6 +40,26 @@ namespace RogueTPS.Player
         public int Multishot { get => multishot; set => multishot = Mathf.Max(1, value); }
         public float LifeOnKill { get => lifeOnKill; set => lifeOnKill = value; }
 
+        // —— 武器卡会改写的三项：换枪时按 WeaponCatalog 的数值表整项覆盖 ——
+        public float Range { get => range; set => range = Mathf.Max(0.5f, value); }
+        public float SpreadDegrees { get => spreadDegrees; set => spreadDegrees = Mathf.Max(0f, value); }
+        public float KnockbackImpulse { get => knockbackImpulse; set => knockbackImpulse = Mathf.Max(0f, value); }
+
+        /// <summary>条件型增益叠在基础伤害上的倍率（1 = 无加成）。只由 ConditionalBuffs 写，基础伤害 Damage 不变。</summary>
+        public float DamageBonusMultiplier { get; set; } = 1f;
+
+        /// <summary>条件型增益叠在基础射速上的倍率（1 = 无加成）。只由 ConditionalBuffs 写，基础射速 FireRate 不变。</summary>
+        public float FireRateBonusMultiplier { get; set; } = 1f;
+
+        /// <summary>实际打出去的单发伤害 = Damage × 条件倍率。</summary>
+        public float EffectiveDamage => damage * Mathf.Max(0f, DamageBonusMultiplier);
+
+        /// <summary>实际射击间隔用的射速 = FireRate × 条件倍率。</summary>
+        public float EffectiveFireRate => Mathf.Max(0.1f, fireRate * Mathf.Max(0f, FireRateBonusMultiplier));
+
+        /// <summary>玩家武器打死敌人时触发（其它来源的击杀不触发）。</summary>
+        public event System.Action EnemyKilled;
+
         private void Awake()
         {
             _health = GetComponent<PlayerHealth>();
@@ -69,7 +90,7 @@ namespace RogueTPS.Player
             Vector2 mouse = GameInput.ReadMousePosition();
             if (mouse.x < 0f || mouse.y < 0f || mouse.x > Screen.width || mouse.y > Screen.height) return;
 
-            _cooldown = 1f / Mathf.Max(0.1f, fireRate);
+            _cooldown = 1f / EffectiveFireRate;
             Fire();
         }
 
@@ -95,7 +116,8 @@ namespace RogueTPS.Player
                     if (enemy != null)
                     {
                         bool crit = Random.value < critChance;
-                        float dealt = crit ? damage * critMultiplier : damage;
+                        float shotDamage = EffectiveDamage;
+                        float dealt = crit ? shotDamage * critMultiplier : shotDamage;
                         enemy.TakeDamage(dealt, hit.point);
                         DamageText.Spawn(hit.point + Vector3.up * 0.35f, dealt, crit);
 
@@ -103,6 +125,13 @@ namespace RogueTPS.Player
                         if (enemyController != null) enemyController.ApplyKnockback(dir * knockbackImpulse);
 
                         if (enemy.IsDead && lifeOnKill > 0f && _health != null) _health.Heal(lifeOnKill);
+                        if (enemy.IsDead) EnemyKilled?.Invoke();
+                    }
+                    else
+                    {
+                        // 道具线的跨线接口：这一发打中的不是敌人时，把伤害交给爆炸桶。
+                        var barrel = hit.collider.GetComponentInParent<ExplosiveBarrel>();
+                        if (barrel != null) barrel.TakeDamage(EffectiveDamage);
                     }
                     ImpactFlash.Spawn(hit.point - dir * 0.05f, 0.12f);
                 }

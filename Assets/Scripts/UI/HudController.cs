@@ -19,6 +19,9 @@ namespace RogueTPS.UI
         private static readonly Color DimColor = new Color(0f, 0f, 0f, 0.55f);
         private static readonly Color HealthColor = new Color(0.36f, 0.84f, 0.48f);
         private static readonly Color TextColor = new Color(0.96f, 0.97f, 0.98f);
+        private static readonly Color CommonColor = new Color(0.78f, 0.80f, 0.84f);
+        private static readonly Color RareColor = new Color(0.38f, 0.68f, 1f);
+        private static readonly Color EpicColor = new Color(0.80f, 0.48f, 1f);
 
         private GameDirector _game;
         private RectTransform _crosshair;
@@ -31,6 +34,10 @@ namespace RogueTPS.UI
         private GameObject _upgradePanel;
         private TextMeshProUGUI[] _cardTitles;
         private TextMeshProUGUI[] _cardDescriptions;
+        private TextMeshProUGUI[] _cardRarities;
+        private Image[] _cardImages;
+        private Button _rerollButton;
+        private TextMeshProUGUI _rerollText;
         private GameObject _gameOverPanel;
         private TextMeshProUGUI _gameOverDetail;
 
@@ -94,10 +101,47 @@ namespace RogueTPS.UI
             for (int i = 0; i < CardCount; i++)
             {
                 bool has = i < offer.Count;
-                _cardTitles[i].text = has ? offer[i].Title : "";
-                _cardDescriptions[i].text = has ? offer[i].Description : "";
+                UpgradeDefinition upgrade = has ? offer[i] : null;
+                _cardTitles[i].text = has ? upgrade.Title : "";
+                _cardDescriptions[i].text = has ? upgrade.Description : "";
+                _cardRarities[i].text = has ? RarityLabel(upgrade) : "";
+                _cardRarities[i].color = has ? RarityColor(upgrade.Rarity) : TextColor;
+                _cardImages[i].color = has ? CardColorFor(upgrade.Rarity) : CardColor;
             }
+            RefreshReroll();
             _upgradePanel.SetActive(true);
+        }
+
+        /// <summary>重掷按钮上的剩余次数；次数用完后按钮不可点。</summary>
+        private void RefreshReroll()
+        {
+            int left = _game != null ? _game.RerollsRemaining : 0;
+            _rerollText.text = left > 0 ? $"重掷（剩余 {left} 次）" : "重掷（已用完）";
+            _rerollButton.interactable = left > 0;
+        }
+
+        private static string RarityLabel(UpgradeDefinition upgrade)
+        {
+            string rarity = upgrade.Rarity == UpgradeRarity.Epic ? "史诗"
+                : upgrade.Rarity == UpgradeRarity.Rare ? "稀有"
+                : "普通";
+            return upgrade.IsWeapon ? $"武器 · {rarity}" : rarity;
+        }
+
+        private static Color RarityColor(UpgradeRarity rarity)
+        {
+            switch (rarity)
+            {
+                case UpgradeRarity.Rare: return RareColor;
+                case UpgradeRarity.Epic: return EpicColor;
+                default: return CommonColor;
+            }
+        }
+
+        /// <summary>卡片底色：按稀有度往底色里掺一点稀有度颜色。</summary>
+        private static Color CardColorFor(UpgradeRarity rarity)
+        {
+            return Color.Lerp(CardColor, RarityColor(rarity), 0.16f);
         }
 
         public void HideUpgrades()
@@ -219,6 +263,8 @@ namespace RogueTPS.UI
 
             _cardTitles = new TextMeshProUGUI[CardCount];
             _cardDescriptions = new TextMeshProUGUI[CardCount];
+            _cardRarities = new TextMeshProUGUI[CardCount];
+            _cardImages = new Image[CardCount];
             for (int i = 0; i < CardCount; i++)
             {
                 var cardGo = new GameObject($"Card{i + 1}", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
@@ -227,6 +273,7 @@ namespace RogueTPS.UI
 
                 var image = cardGo.GetComponent<Image>();
                 image.color = CardColor;
+                _cardImages[i] = image;
                 var button = cardGo.GetComponent<Button>();
                 button.targetGraphic = image;
                 int index = i;
@@ -235,12 +282,31 @@ namespace RogueTPS.UI
                     if (_game != null) _game.ChooseUpgrade(index);
                 });
 
-                _cardTitles[i] = CreateText(cardGo.transform, "", 40f, TextAlignmentOptions.Center);
-                Place(_cardTitles[i].rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -40f), new Vector2(360f, 60f));
+                _cardRarities[i] = CreateText(cardGo.transform, "", 24f, TextAlignmentOptions.Center);
+                Place(_cardRarities[i].rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -14f), new Vector2(360f, 32f));
 
-                _cardDescriptions[i] = CreateText(cardGo.transform, "", 28f, TextAlignmentOptions.Center);
-                Place(_cardDescriptions[i].rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -130f), new Vector2(340f, 150f));
+                _cardTitles[i] = CreateText(cardGo.transform, "", 38f, TextAlignmentOptions.Center);
+                Place(_cardTitles[i].rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -52f), new Vector2(360f, 56f));
+
+                _cardDescriptions[i] = CreateText(cardGo.transform, "", 26f, TextAlignmentOptions.Center);
+                Place(_cardDescriptions[i].rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -116f), new Vector2(340f, 180f));
             }
+
+            var rerollGo = new GameObject("RerollButton", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
+            rerollGo.transform.SetParent(_upgradePanel.transform, false);
+            Place(rerollGo.GetComponent<RectTransform>(), Center, Center, Center, new Vector2(0f, -320f), new Vector2(340f, 64f));
+
+            var rerollImage = rerollGo.GetComponent<Image>();
+            rerollImage.color = CardColor;
+            _rerollButton = rerollGo.GetComponent<Button>();
+            _rerollButton.targetGraphic = rerollImage;
+            _rerollButton.onClick.AddListener(() =>
+            {
+                if (_game != null) _game.RerollUpgrades();
+            });
+
+            _rerollText = CreateText(rerollGo.transform, "", 28f, TextAlignmentOptions.Center);
+            Place(_rerollText.rectTransform, Center, Center, Center, Vector2.zero, new Vector2(320f, 48f));
 
             _upgradePanel.SetActive(false);
         }

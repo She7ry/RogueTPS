@@ -48,6 +48,14 @@ namespace RogueTPS.Enemies
             }
         }
 
+        /// <summary>直接击杀（自爆等）：走和被打死一样的死亡流程。</summary>
+        public void Kill()
+        {
+            if (IsDead) return;
+            Health = 0f;
+            Die();
+        }
+
         private void Die()
         {
             SfxPlayer.PlayKill();
