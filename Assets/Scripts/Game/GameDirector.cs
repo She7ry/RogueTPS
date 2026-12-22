@@ -59,6 +59,9 @@ namespace RogueTPS.Game
         /// <summary>当前武器的数值表；名字对不上时为 null。</summary>
         public WeaponDefinition CurrentWeapon => WeaponCatalog.Find(CurrentWeaponName);
 
+        /// <summary>当前武器的类别（冲刺 1 发牌过滤专有卡时用）；名字对不上时为 Undefined。</summary>
+        public WeaponType CurrentWeaponType => CurrentWeapon != null ? CurrentWeapon.WeaponType : WeaponType.Undefined;
+
         /// <summary>本局还能重掷几次。</summary>
         public int RerollsRemaining { get; private set; }
 
