@@ -43,6 +43,9 @@ namespace RogueTPS.Player
         private readonly Dictionary<IDamageable, DirectAccumulator> _direct = new Dictionary<IDamageable, DirectAccumulator>();
         private readonly Dictionary<EnemyHealth, float> _perTargetCache = new Dictionary<EnemyHealth, float>();
         private readonly HashSet<IDamageable> _pelletHits = new HashSet<IDamageable>();
+        private readonly List<Vector3> _splashCenters = new List<Vector3>();
+        private readonly List<float> _splashAmounts = new List<float>();
+        private readonly Dictionary<IDamageable, float> _splash = new Dictionary<IDamageable, float>();
         private readonly RaycastHit[] _hits = new RaycastHit[64];
         private static readonly IComparer<RaycastHit> DistanceComparer = new RaycastHitDistanceComparer();
 
@@ -214,6 +217,9 @@ namespace RogueTPS.Player
 
             _direct.Clear();
             _perTargetCache.Clear();
+            _splashCenters.Clear();
+            _splashAmounts.Clear();
+            _splash.Clear();
 
             ShotFired?.Invoke();
 
@@ -263,6 +269,13 @@ namespace RogueTPS.Player
                 for (int i = 0; i < count; i++)
                 {
                     RaycastHit hit = _hits[i];
+
+                    // 溅射中心：每个命中都记一条（打墙也记）；金额 = 该弹丸衰减后、暴击前的伤害 × 溅射比例。
+                    if (_fireWeapon != null && _fireWeapon.HasSplash)
+                    {
+                        _splashCenters.Add(hit.point);
+                        _splashAmounts.Add(_fireDamage * FalloffRatio(hit.distance) * _fireWeapon.SplashRatio);
+                    }
 
                     // 命中路由只认接口：敌人、爆炸桶都走这一条；墙和地面没有 IDamageable，阻断这条射线。
                     IDamageable target = hit.collider.GetComponentInParent<IDamageable>();
@@ -318,9 +331,56 @@ namespace RogueTPS.Player
             return Mathf.Lerp(1f, b.FalloffMinRatio, t);
         }
 
-        /// <summary>溅射结算；步骤 6 填实现。</summary>
+        /// <summary>溅射结算：所有弹丸处理完后，每个目标最多结算 1 次（重叠取最高）；直击目标不吃溅射。</summary>
         private void ApplySplash()
         {
+            if (_fireWeapon == null || !_fireWeapon.HasSplash || _splashCenters.Count == 0) return;
+
+            LayerMask mask = SplashMask();
+            var found = new HashSet<IDamageable>();
+            for (int i = 0; i < _splashCenters.Count; i++)
+            {
+                found.Clear();
+                AreaDamage.Collect(_splashCenters[i], _fireWeapon.SplashRadius, mask, found);
+
+                float amount = _splashAmounts[i];
+                foreach (IDamageable target in found)
+                {
+                    if (_direct.ContainsKey(target)) continue; // 直击目标只吃直击伤害
+                    if (!_splash.TryGetValue(target, out float existing) || amount > existing) _splash[target] = amount;
+                }
+            }
+
+            foreach (var pair in _splash)
+            {
+                IDamageable target = pair.Key;
+                if (target == null || target.IsDead) continue; // 可能已被前面的爆炸连锁炸死
+
+                Vector3 point = target is Component component ? component.transform.position : _splashCenters[0];
+                target.TakeDamage(pair.Value, point);
+
+                // 溅射不暴击、不击退、不触发 ShotHit、不走 PerTargetDamageMultiplier；但溅射击杀同样算武器击杀。
+                if (target is EnemyHealth enemy)
+                {
+                    DamageText.Spawn(point + Vector3.up * 0.35f, pair.Value, false);
+                    if (enemy.IsDead) HandleKill();
+                }
+            }
+
+            _splashCenters.Clear();
+            _splashAmounts.Clear();
+            _splash.Clear();
+        }
+
+        /// <summary>溅射掩码（D5）：Enemy 层 + Default 层，不含 Player 层。</summary>
+        private static LayerMask SplashMask()
+        {
+            int mask = 0;
+            int enemy = LayerMask.NameToLayer("Enemy");
+            if (enemy >= 0) mask |= 1 << enemy;
+            int fallback = LayerMask.NameToLayer("Default");
+            if (fallback >= 0) mask |= 1 << fallback;
+            return mask;
         }
 
         /// <summary>近战挥击；步骤 7 填实现。</summary>
