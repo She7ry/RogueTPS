@@ -21,20 +21,26 @@ namespace RogueTPS.Waves
         [SerializeField] private int maxAlive = 6;
         [SerializeField] private float spawnInterval = 0.6f;
 
+        [Tooltip("增援可以在 maxAlive 之上额外放宽的同屏数量。0 = 增援和配表敌人共用 maxAlive。")]
+        [SerializeField] private int reinforcementAliveBonus = 0;
+
         [Tooltip("刷怪点离玩家的最小距离。")]
         [SerializeField] private float minSpawnDistance = 10f;
 
         private readonly List<SpawnedEnemy> _alive = new List<SpawnedEnemy>();
         private readonly List<EnemyKind> _queue = new List<EnemyKind>();
+        private readonly List<EnemyKind> _reinforcementQueue = new List<EnemyKind>();
         private readonly int[] _planned = new int[5]; // 下标 = (int)EnemyKind
+        private readonly int[] _reinforcements = new int[5]; // 下标 = (int)EnemyKind
         private WaveTable _table;
         private float _spawnTimer;
         private bool _running;
         private EnemyHealth _boss;
         private bool _warnedMissingPrefab;
+        private bool _warnedBossReinforcement;
 
-        /// <summary>本波还没刷出来的敌人数。</summary>
-        public int Pending => _queue.Count;
+        /// <summary>本波还没刷出来的敌人数（配表队列 + 增援队列）。</summary>
+        public int Pending => _queue.Count + _reinforcementQueue.Count;
 
         /// <summary>当前存活的敌人数。</summary>
         public int Alive => _alive.Count;
@@ -69,13 +75,17 @@ namespace RogueTPS.Waves
         /// <summary>Boss 最大血量（不在场为 0）。</summary>
         public float BossMaxHealth => Boss != null ? Boss.MaxHealth : 0f;
 
-        /// <summary>本波还没刷出来的某类敌人数。</summary>
+        /// <summary>本波还没刷出来的某类敌人数（配表队列 + 增援队列）。</summary>
         public int GetPendingCount(EnemyKind kind)
         {
             int count = 0;
             for (int i = 0; i < _queue.Count; i++)
             {
                 if (_queue[i] == kind) count++;
+            }
+            for (int i = 0; i < _reinforcementQueue.Count; i++)
+            {
+                if (_reinforcementQueue[i] == kind) count++;
             }
             return count;
         }
@@ -104,6 +114,61 @@ namespace RogueTPS.Waves
             return index >= 0 && index < _planned.Length ? _planned[index] : 0;
         }
 
+        /// <summary>本波已经请求的某类增援数量（请求即计入，不随刷出或击杀变化）。</summary>
+        public int GetReinforcementCount(EnemyKind kind)
+        {
+            int index = (int)kind;
+            return index >= 0 && index < _reinforcements.Length ? _reinforcements[index] : 0;
+        }
+
+        /// <summary>
+        /// 请求增援：把 count 只指定类型的敌人排进增援队列，返回实际排进去的数量。
+        /// 请求即计入 Pending 和 HUD 剩余数；增援优先于配表敌人出场，同屏上限是 maxAlive + reinforcementAliveBonus。
+        /// Boss 不走增援通道（由波次配表控制），请求 Boss 增援返回 0。
+        /// </summary>
+        public int SpawnReinforcements(EnemyKind kind, int count)
+        {
+            if (count <= 0) return 0;
+            if (kind == EnemyKind.Boss)
+            {
+                if (!_warnedBossReinforcement)
+                {
+                    _warnedBossReinforcement = true;
+                    Debug.LogWarning("[WaveSpawner] Boss 不走增援通道（由波次配表控制），本次增援请求已忽略。");
+                }
+                return 0;
+            }
+
+            for (int i = 0; i < count; i++) _reinforcementQueue.Add(kind);
+
+            int index = (int)kind;
+            if (index >= 0 && index < _reinforcements.Length) _reinforcements[index] += count;
+            return count;
+        }
+
+        /// <summary>
+        /// 把一只不是刷怪器生成的敌人登记进本波（外部系统生成的敌人、Boss 召唤物等）。
+        /// 已经在册时返回 false，不重复登记；登记后计入 Alive 和 HUD 剩余数，死亡后自动销账。
+        /// 类型优先取已经初始化过的 EnemyTag，没有（或预制体上没初始化过）时用 fallbackKind。
+        /// </summary>
+        public bool Register(EnemyHealth enemy, EnemyKind fallbackKind = EnemyKind.Swarm)
+        {
+            if (enemy == null) return false;
+            for (int i = 0; i < _alive.Count; i++)
+            {
+                if (_alive[i].Health == enemy) return false;
+            }
+
+            EnemyKind kind = fallbackKind;
+            var tag = enemy.GetComponent<EnemyTag>();
+            if (tag != null && tag.Wave > 0) kind = tag.Kind;
+
+            enemy.Died += OnEnemyDied;
+            _alive.Add(new SpawnedEnemy(enemy, kind));
+            if (kind == EnemyKind.Boss) _boss = enemy;
+            return true;
+        }
+
         private void Awake()
         {
             EnsureTable();
@@ -116,6 +181,8 @@ namespace RogueTPS.Waves
             CurrentWave = wave;
 
             _queue.Clear();
+            _reinforcementQueue.Clear();
+            for (int i = 0; i < _reinforcements.Length; i++) _reinforcements[i] = 0;
             WaveRow row = _table.GetRow(wave);
             if (row == null) row = new WaveRow { wave = wave };
 
@@ -144,11 +211,35 @@ namespace RogueTPS.Waves
 
         private void Update()
         {
-            if (!_running || Pending <= 0 || _alive.Count >= maxAlive) return;
+            CleanupDestroyed();
+            if (!_running) return;
+
             _spawnTimer -= Time.deltaTime;
             if (_spawnTimer > 0f) return;
-            _spawnTimer = spawnInterval;
-            SpawnOne();
+
+            // 增援优先于配表：空位出现时先把增援队列里的刷出来。
+            if (_reinforcementQueue.Count > 0 && _alive.Count < maxAlive + Mathf.Max(0, reinforcementAliveBonus))
+            {
+                _spawnTimer = spawnInterval;
+                if (SpawnOne(_reinforcementQueue[0])) _reinforcementQueue.RemoveAt(0);
+                return;
+            }
+
+            if (_queue.Count > 0 && _alive.Count < maxAlive)
+            {
+                _spawnTimer = spawnInterval;
+                if (SpawnOne(_queue[0])) _queue.RemoveAt(0);
+            }
+        }
+
+        /// <summary>清掉已经被销毁、却没来得及触发 Died 的登记项，避免这一波永远清不掉。</summary>
+        private void CleanupDestroyed()
+        {
+            for (int i = _alive.Count - 1; i >= 0; i--)
+            {
+                if (_alive[i].Health != null) continue;
+                _alive.RemoveAt(i);
+            }
         }
 
         private static void AddToQueue(List<EnemyKind> list, EnemyKind kind, int count)
@@ -161,23 +252,25 @@ namespace RogueTPS.Waves
             if (_table == null) _table = waveTable != null ? waveTable : WaveTable.CreateDefault();
         }
 
-        private void SpawnOne()
+        /// <summary>
+        /// 按配表参数生成一只指定类型的敌人。成功生成（或因没有可用预制体而跳过）时返回 true，调用方据此把它从队列里移除；
+        /// 场景没准备好（没有 GameDirector / Arena）时返回 false，留在队列里下次再试。
+        /// </summary>
+        private bool SpawnOne(EnemyKind kind)
         {
             GameDirector game = GameDirector.Instance;
-            if (game == null || game.Arena == null || _queue.Count == 0) return;
+            if (game == null || game.Arena == null) return false;
 
-            EnemyKind kind = _queue[0];
             GameObject prefab = ResolvePrefab(kind);
             if (prefab == null)
             {
                 // 配表里这类敌人没有可用预制体：跳过它，不能让这一波卡住。
-                _queue.RemoveAt(0);
                 if (!_warnedMissingPrefab)
                 {
                     _warnedMissingPrefab = true;
                     Debug.LogWarning($"[WaveSpawner] 第 {CurrentWave} 波的 {kind} 没有可用预制体（配表 prefab 为空且 enemyPrefabs 数组为空），已跳过。");
                 }
-                return;
+                return true;
             }
 
             EnemyTypeConfig config = _table.GetType(kind) ?? new EnemyTypeConfig { kind = kind };
@@ -218,7 +311,7 @@ namespace RogueTPS.Waves
             if (scale > 0f && !Mathf.Approximately(scale, 1f))
                 go.transform.localScale = go.transform.localScale * scale;
 
-            _queue.RemoveAt(0);
+            return true;
         }
 
         /// <summary>专属预制体优先；没有就按类型序号从兜底数组里取。</summary>
