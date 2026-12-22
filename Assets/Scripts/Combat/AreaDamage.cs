@@ -1,0 +1,88 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace RogueTPS.Combat
+{
+    /// <summary>范围伤害打谁：只打敌人 / 只打玩家 / 都打。</summary>
+    public enum DamageTarget
+    {
+        Enemies,
+        Player,
+        All
+    }
+
+    /// <summary>
+    /// 范围伤害工具：按层筛目标、按 IDamageable 结算；同一个对象有多个碰撞体时，同一次范围伤害只算一次。
+    /// 爆炸桶、自爆敌人和之后的机制卡都走这里，不再各写一份 OverlapSphere。
+    /// </summary>
+    public static class AreaDamage
+    {
+        private static readonly List<IDamageable> HitTargets = new List<IDamageable>();
+        private static readonly HashSet<string> WarnedLayers = new HashSet<string>();
+
+        /// <summary>按目标类型（敌人层 / 玩家层）施加范围伤害，返回命中的对象数。</summary>
+        public static int Apply(Vector3 center, float radius, float damage, DamageTarget target,
+            IDamageable exclude = null, bool horizontalOnly = false)
+        {
+            return Apply(center, radius, damage, (LayerMask)MaskFor(target), exclude, horizontalOnly);
+        }
+
+        /// <summary>按显式层掩码施加范围伤害，返回命中的对象数。</summary>
+        public static int Apply(Vector3 center, float radius, float damage, LayerMask layerMask,
+            IDamageable exclude = null, bool horizontalOnly = false)
+        {
+            if (damage <= 0f || radius <= 0f) return 0;
+
+            Collider[] hits = Physics.OverlapSphere(center, radius, layerMask, QueryTriggerInteraction.Ignore);
+            HitTargets.Clear();
+            int count = 0;
+            for (int i = 0; i < hits.Length; i++)
+            {
+                Collider hit = hits[i];
+                if (hit == null) continue;
+
+                IDamageable target = hit.GetComponentInParent<IDamageable>();
+                if (target == null || target.IsDead) continue;
+                if (ReferenceEquals(target, exclude)) continue;
+                if (HitTargets.Contains(target)) continue; // 一个对象多个碰撞体：同一次只算一次
+
+                // 命中点取对象根节点：和自爆敌人原来"按脚下位置量水平距离"的判定保持一致。
+                Vector3 targetPoint = target is Component component ? component.transform.position : hit.transform.position;
+                if (horizontalOnly)
+                {
+                    Vector3 to = targetPoint - center;
+                    to.y = 0f;
+                    if (to.sqrMagnitude > radius * radius) continue;
+                }
+
+                HitTargets.Add(target);
+                target.TakeDamage(damage, targetPoint);
+                count++;
+            }
+            return count;
+        }
+
+        private static int MaskFor(DamageTarget target)
+        {
+            switch (target)
+            {
+                case DamageTarget.Enemies: return LayerOf("Enemy");
+                case DamageTarget.Player: return LayerOf("Player");
+                default: return LayerOf("Enemy") | LayerOf("Player");
+            }
+        }
+
+        /// <summary>层名不存在时掩码为 0（打不到任何对象），并只警告一次。</summary>
+        private static int LayerOf(string layerName)
+        {
+            int layer = LayerMask.NameToLayer(layerName);
+            if (layer >= 0) return 1 << layer;
+
+            if (WarnedLayers.Add(layerName))
+            {
+                Debug.LogWarning($"[AreaDamage] 工程里没有 \"{layerName}\" 层，按该层筛选的范围伤害不会命中任何对象。");
+            }
+            return 0;
+        }
+    }
+}

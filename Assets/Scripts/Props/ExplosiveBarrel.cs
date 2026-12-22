@@ -1,7 +1,5 @@
-using System.Collections.Generic;
 using RogueTPS.Audio;
 using RogueTPS.Combat;
-using RogueTPS.Enemies;
 using RogueTPS.Fx;
 using UnityEngine;
 
@@ -16,9 +14,7 @@ namespace RogueTPS.Props
         [SerializeField] private float damageToExplode = 30f;
         [SerializeField] private float explosionRadius = 5f;
         [SerializeField] private float explosionDamage = 60f;
-        [SerializeField] private LayerMask enemyMask = ~0;
 
-        private readonly List<EnemyHealth> _hitBuffer = new List<EnemyHealth>();
         private Collider _collider;
         private bool _exploded;
 
@@ -62,28 +58,9 @@ namespace RogueTPS.Props
             Vector3 center = _collider != null ? _collider.bounds.center : transform.position;
             if (_collider != null) _collider.enabled = false;
 
-            PropStats.EnemiesDamagedByExplosions += DamageEnemies(center);
+            PropStats.EnemiesDamagedByExplosions += AreaDamage.Apply(center, explosionRadius, explosionDamage, DamageTarget.Enemies);
             ImpactFlash.Spawn(center, explosionRadius * 0.4f);
             Destroy(gameObject);
-        }
-
-        private int DamageEnemies(Vector3 center)
-        {
-            Collider[] hits = Physics.OverlapSphere(center, Mathf.Max(0f, explosionRadius), enemyMask, QueryTriggerInteraction.Ignore);
-            _hitBuffer.Clear();
-            int count = 0;
-            foreach (Collider hit in hits)
-            {
-                if (hit == null) continue;
-
-                // 一个敌人可能有多个碰撞体：同一个敌人同一次爆炸只扣一次。
-                EnemyHealth enemy = hit.GetComponentInParent<EnemyHealth>();
-                if (enemy == null || enemy.IsDead || _hitBuffer.Contains(enemy)) continue;
-                _hitBuffer.Add(enemy);
-                enemy.TakeDamage(explosionDamage, enemy.transform.position);
-                count++;
-            }
-            return count;
         }
     }
 }
