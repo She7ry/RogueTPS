@@ -16,19 +16,19 @@ OcclusionCullingSettings:
 RenderSettings:
   m_ObjectHideFlags: 0
   serializedVersion: 9
-  m_Fog: 0
-  m_FogColor: {r: 0.5, g: 0.5, b: 0.5, a: 1}
+  m_Fog: 1
+  m_FogColor: {r: 0.09, g: 0.13, b: 0.21, a: 1}
   m_FogMode: 3
-  m_FogDensity: 0.01
+  m_FogDensity: 0.0035
   m_LinearFogStart: 0
   m_LinearFogEnd: 300
   m_AmbientSkyColor: {r: 0.212, g: 0.227, b: 0.259, a: 1}
   m_AmbientEquatorColor: {r: 0.114, g: 0.125, b: 0.133, a: 1}
   m_AmbientGroundColor: {r: 0.047, g: 0.043, b: 0.035, a: 1}
-  m_AmbientIntensity: 1
+  m_AmbientIntensity: 2
   m_AmbientMode: 0
   m_SubtractiveShadowColor: {r: 0.42, g: 0.478, b: 0.627, a: 1}
-  m_SkyboxMaterial: {fileID: 10304, guid: 0000000000000000f000000000000000, type: 0}
+  m_SkyboxMaterial: {fileID: 2100000, guid: 73bbe3b3b6a2f0348b688fa58f431b42, type: 2}
   m_HaloStrength: 0.5
   m_FlareStrength: 1
   m_FlareFadeSpeed: 3
@@ -245,7 +245,7 @@ MonoBehaviour:
   - {fileID: 5073462806864911652, guid: ea8242c8de086124aaa4d9cb0b212a2b, type: 3}
   maxAlive: 6
   spawnInterval: 0.6
-  minSpawnDistance: 10
+  minSpawnDistance: 18
 --- !u!114 &1063511326
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -258,31 +258,37 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: f49b6cf8e7ea5e44b9876284f7617f0e, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  groundMaterial: {fileID: 2100000, guid: d426782df90165e4d96a5399323e9398, type: 2}
-  wallPrefabs:
-  - {fileID: 7774642223479797299, guid: 206f3d93ed9446c1ac5036b1c8d709e4, type: 3}
-  - {fileID: 7774642223479797299, guid: 206f3d93ed9446c1ac5036b1c8d709e4, type: 3}
-  - {fileID: 2106113509079449058, guid: a3341a520e7a4beb8db141a03ab7c300, type: 3}
+  halfSize: 78
+  plazaRadius: 16
+  groundMaterial: {fileID: 2100000, guid: 05e2ac54dacae6740bf700dde3c6358d, type: 2}
+  cliffPrefabs:
+  - {fileID: 176628872004872333, guid: 0aa46f17e1bc80744a455c6d38a07c89, type: 3}
+  cliffOffset: 1.5
+  cliffScaleRange: {x: 0.7, y: 1.6}
+  cliffOverlap: 0.62
+  cliffYawJitter: 30
+  cliffRows: 2
+  landmarkPrefabs:
+  - {fileID: 137397776076843268, guid: 11efc6963a5daa841bd413f2956ad364, type: 3}
+  - {fileID: 5768571054468398484, guid: 7b4882157c7ec7a428a50bc1f089d907, type: 3}
+  - {fileID: 1961470396812587108, guid: c182db05a2f77ad40b5745903159d8a6, type: 3}
+  - {fileID: 2911010914701047517, guid: dfe8916c19bdab24497cc51ad09d1837, type: 3}
+  - {fileID: 300003986692338338, guid: 31948fbf9c369a349ae885903dc73cfe, type: 3}
+  - {fileID: 5776888358385420658, guid: d8d294886d746704cb33a512088d0546, type: 3}
+  landmarkDistance: 46
+  bigPropPrefabs:
+  - {fileID: 2330785608988739731, guid: e41e8b78e9a94d244800bca6238be375, type: 3}
+  bigPropCount: 8
   coverPrefabs:
-  - {fileID: 1063015118892931013, guid: d9bab630bc934f1992d08cbaad92c6e9, type: 3}
+  - {fileID: 5914375283386439408, guid: d7d9e81d8c8aaf745bcba094661983a7, type: 3}
+  - {fileID: 5494835828493256876, guid: c5fd8219e4b3d0548ba6cd470147eaca, type: 3}
+  - {fileID: 4228204017686115632, guid: 802a42372e94af54795d71f34ae16904, type: 3}
+  - {fileID: 4099858126986022383, guid: c4f0c73cb5a937d4aa9890349291bbcf, type: 3}
   - {fileID: 2359796841879158374, guid: 08d700db17684ed1bf929ef43be7ff44, type: 3}
-  - {fileID: 2108312652586003240, guid: 3698c4ef778744e88bf9738f3d068899, type: 3}
-  - {fileID: 1444566600301601318, guid: 8a6d256f62f34f7ea33a38a85a79c0a4, type: 3}
-  - {fileID: 2690307780101362269, guid: 7eda525c647e445789bdb0ad6ebf19c9, type: 3}
-  - {fileID: 3763394169619156786, guid: 8f7998afbdf542f697281b49bbf45633, type: 3}
-  - {fileID: 4003708701579473011, guid: 2123e063a279426193ffc93279db8ed8, type: 3}
-  - {fileID: 4571849601845594459, guid: f8ee8222292f439884e9971a6087275e, type: 3}
-  structurePrefabs:
-  - {fileID: 7815386502761646032, guid: ff451107c31a4930a8b710bd108fe413, type: 3}
-  - {fileID: 7229120802728581138, guid: 214a142bdf6a4779a1bbdea9d4dbd97b, type: 3}
-  - {fileID: 8857623708175723828, guid: d8ddf139854e4a7eb2467e97fa53ac43, type: 3}
+  coverCount: 70
   treePrefabs:
-  - {fileID: 1574275446757231245, guid: 3ea6f9185a06415ca1e5ab5855aeb4de, type: 3}
-  - {fileID: 7760459136508556961, guid: 3345f7f1304a4352af76eda48b93eb81, type: 3}
-  halfSize: 26
-  structureCount: 3
-  coverCount: 16
-  treeCount: 8
+  - {fileID: 8256764540942888137, guid: e85eef83caba6954fa096a8e778b39da, type: 3}
+  treeCount: 45
   seed: 0
 --- !u!4 &1063511327
 Transform:
@@ -379,8 +385,8 @@ Light:
   serializedVersion: 10
   m_Type: 1
   m_Shape: 0
-  m_Color: {r: 1, g: 0.95686275, b: 0.8392157, a: 1}
-  m_Intensity: 1
+  m_Color: {r: 0.78, g: 0.88, b: 1, a: 1}
+  m_Intensity: 1.3
   m_Range: 10
   m_SpotAngle: 30
   m_InnerSpotAngle: 21.80208
@@ -439,7 +445,7 @@ Transform:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1669710117}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.40821788, y: -0.23456968, z: 0.10938163, w: 0.8754261}
+  m_LocalRotation: {x: 0.3303661, y: -0.24321036, z: 0.08852133, w: 0.9076734}
   m_LocalPosition: {x: 0, y: 3, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
