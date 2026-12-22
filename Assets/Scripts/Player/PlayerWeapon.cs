@@ -255,7 +255,7 @@ namespace RogueTPS.Player
                 {
                     bool isEnemy = target is EnemyHealth;
                     float perTarget = isEnemy ? ResolvePerTargetMultiplier((EnemyHealth)target) : 1f;
-                    float dealt = _fireDamage * perTarget;
+                    float dealt = _fireDamage * FalloffRatio(hit.distance) * perTarget;
                     bool crit = isEnemy && Random.value < _fireCritChance;
                     if (crit) dealt *= critMultiplier;
 
@@ -277,10 +277,16 @@ namespace RogueTPS.Player
             return index % 2 == 1 ? -3f : 3f;
         }
 
-        /// <summary>距离衰减比例；步骤 4 填实现。</summary>
+        /// <summary>距离衰减比例：没有衰减或未超过起始距离时为 1，否则线性衰减到 FalloffMinRatio。</summary>
         private float FalloffRatio(float distance)
         {
-            return 1f;
+            WeaponDefinition b = _fireWeapon;
+            if (b == null || !b.HasFalloff) return 1f;
+            if (distance <= b.FalloffStartDistance) return 1f;
+
+            // 起止相等时 HasFalloff 为 false，已经提前返回，不依赖 InverseLerp 在退化区间上的行为。
+            float t = Mathf.InverseLerp(b.FalloffStartDistance, b.FalloffEndDistance, distance);
+            return Mathf.Lerp(1f, b.FalloffMinRatio, t);
         }
 
         /// <summary>溅射结算；步骤 6 填实现。</summary>
