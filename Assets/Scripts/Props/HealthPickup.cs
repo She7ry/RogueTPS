@@ -6,7 +6,8 @@ namespace RogueTPS.Props
 {
     /// <summary>
     /// 血包：玩家进入 pickupRadius 范围内时回血并销毁自己。
-    /// 拾取用距离判定，不依赖碰撞体（血包预制体自带的 BoxCollider 是实心的，会挡路）。
+    /// 拾取用距离判定，不依赖碰撞体；预制体上的 BoxCollider 是触发器，只用来取 bounds 中心。
+    /// 武器射线忽略触发器，直接穿过血包属于预期行为。
     /// </summary>
     public sealed class HealthPickup : MonoBehaviour
     {

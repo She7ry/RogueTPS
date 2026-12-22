@@ -575,7 +575,7 @@ namespace RogueTPS.Player
             }
         }
 
-        /// <summary>用预制体上的序列化字段搭一张无名基础数值表兜底（Player.prefab 的值和 WeaponCatalog 的 AK 行一致）。</summary>
+        /// <summary>用预制体上的序列化字段搭一张无名基础数值表兜底（Player.prefab 上是旧版 AK 数值；开局会按 WeaponCatalog 的 AK 行重新对齐）。</summary>
         private void BuildStats()
         {
             _stats = new WeaponStatModel();

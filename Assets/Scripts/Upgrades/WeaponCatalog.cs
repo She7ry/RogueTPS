@@ -114,8 +114,8 @@ namespace RogueTPS.Upgrades
     }
 
     /// <summary>
-    /// 14 把枪的数值表（每把枪一行）。AK 一行和 Player.prefab 上 PlayerWeapon 的初始值一致，
-    /// 其它行是初版数值，等策划调。武器卡不改暴击率、多重射击、击杀回血——那三项是增益叠出来的。
+    /// 14 把枪的数值表（每把枪一行），数值取自设计规格 5.2。Player.prefab 上 PlayerWeapon 的初始值是旧版 AK 数值，
+    /// 开局会按这里的 AK 行重新对齐。武器卡不改暴击率、多重射击、击杀回血——那三项是增益叠出来的。
     /// </summary>
     public static class WeaponCatalog
     {
