@@ -5,8 +5,8 @@ namespace RogueTPS.Upgrades
 {
     /// <summary>
     /// 条件型增益的运行时：条件判定写在代码里，阈值和时长是字段。
-    /// 由 GameDirector 在生成玩家时挂到玩家物体上（不依赖预制体），
-    /// 加成写进 PlayerWeapon 的倍率里，不改 PlayerWeapon.Damage / FireRate 这两个基础数值。
+    /// 由 GameDirector 在生成玩家时挂到玩家物体上（不依赖预制体）。
+    /// 条件倍率只在这里算，PlayerWeapon 读有效值时拉取（依赖反转），不再往武器上写字段。
     /// </summary>
     public sealed class ConditionalBuffs : MonoBehaviour
     {
@@ -39,6 +39,12 @@ namespace RogueTPS.Upgrades
 
         /// <summary>击杀加成还剩几秒。</summary>
         public float KillFrenzyTimeLeft => Mathf.Max(0f, _frenzyTimer);
+
+        /// <summary>低血量增伤的条件倍率（1 = 无加成）；PlayerWeapon 读有效伤害时乘它。</summary>
+        public float DamageMultiplier => IsLowHealthActive ? 1f + LowHealthDamageBonus : 1f;
+
+        /// <summary>击杀狂热的条件倍率（1 = 无加成）；PlayerWeapon 读有效射速时乘它。</summary>
+        public float FireRateMultiplier => IsKillFrenzyActive ? 1f + KillFrenzyBonus : 1f;
 
         /// <summary>绑定玩家武器和生命；重复绑定会先退掉旧的击杀事件。</summary>
         public void Bind(PlayerWeapon weapon, PlayerHealth health)
@@ -81,19 +87,14 @@ namespace RogueTPS.Upgrades
             Apply();
         }
 
+        /// <summary>只更新条件是否成立；倍率由 DamageMultiplier / FireRateMultiplier 在读取时算，不写武器。</summary>
         private void Apply()
         {
-            if (_weapon == null) return;
-
-            bool lowHealth = LowHealthDamageBonus > 0f
+            IsLowHealthActive = LowHealthDamageBonus > 0f
                 && _health != null
                 && !_health.IsDead
                 && _health.MaxHealth > 0f
                 && _health.Health / _health.MaxHealth <= lowHealthThreshold;
-            IsLowHealthActive = lowHealth;
-
-            _weapon.DamageBonusMultiplier = lowHealth ? 1f + LowHealthDamageBonus : 1f;
-            _weapon.FireRateBonusMultiplier = IsKillFrenzyActive ? 1f + KillFrenzyBonus : 1f;
         }
     }
 }

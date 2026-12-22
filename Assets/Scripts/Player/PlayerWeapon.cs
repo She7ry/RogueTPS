@@ -54,17 +54,17 @@ namespace RogueTPS.Player
         public float SpreadDegrees { get => BaseSpread; set => OverrideBase(null, null, null, Mathf.Max(0f, value), null); }
         public float KnockbackImpulse { get => BaseKnockback; set => OverrideBase(null, null, null, null, Mathf.Max(0f, value)); }
 
-        /// <summary>条件型增益叠在基础伤害上的倍率（1 = 无加成）。只由 ConditionalBuffs 写，基础伤害 Damage 不变。</summary>
-        public float DamageBonusMultiplier { get; set; } = 1f;
+        /// <summary>兼容旧代码的只读视图：条件型增益对伤害的倍率（1 = 无加成）。实际值来自 ConditionalBuffs。</summary>
+        public float DamageBonusMultiplier => ConditionalDamageMultiplier;
 
-        /// <summary>条件型增益叠在基础射速上的倍率（1 = 无加成）。只由 ConditionalBuffs 写，基础射速 FireRate 不变。</summary>
-        public float FireRateBonusMultiplier { get; set; } = 1f;
+        /// <summary>兼容旧代码的只读视图：条件型增益对射速的倍率（1 = 无加成）。实际值来自 ConditionalBuffs。</summary>
+        public float FireRateBonusMultiplier => ConditionalFireRateMultiplier;
 
         /// <summary>实际打出去的单发伤害 = 模型伤害 × 条件倍率。</summary>
-        public float EffectiveDamage => Stats.Damage * Mathf.Max(0f, DamageBonusMultiplier);
+        public float EffectiveDamage => Stats.Damage * ConditionalDamageMultiplier;
 
         /// <summary>实际射击间隔用的射速 = 模型射速 × 条件倍率。</summary>
-        public float EffectiveFireRate => Mathf.Max(0.1f, Stats.FireRate * Mathf.Max(0f, FireRateBonusMultiplier));
+        public float EffectiveFireRate => Mathf.Max(0.1f, Stats.FireRate * ConditionalFireRateMultiplier);
 
         /// <summary>实际暴击率。</summary>
         public float EffectiveCritChance => Stats.CritChance;
@@ -263,6 +263,12 @@ namespace RogueTPS.Player
         }
 
         // —— 数值模型与迁移期辅助 ——
+
+        /// <summary>条件倍率在读取时从 ConditionalBuffs 拉取（没绑定时按 1）。</summary>
+        private float ConditionalDamageMultiplier => _conditional != null ? _conditional.DamageMultiplier : 1f;
+
+        /// <summary>条件倍率在读取时从 ConditionalBuffs 拉取（没绑定时按 1）。</summary>
+        private float ConditionalFireRateMultiplier => _conditional != null ? _conditional.FireRateMultiplier : 1f;
 
         /// <summary>数值模型；Awake 之前被读到时按预制体字段现搭一份，保证任何时候都不会空引用。</summary>
         private WeaponStatModel Stats
