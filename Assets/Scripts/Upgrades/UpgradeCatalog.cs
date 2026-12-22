@@ -36,6 +36,15 @@ namespace RogueTPS.Upgrades
         public float Value { get; }
         public UpgradeRarity Rarity { get; }
 
+        /// <summary>作用范围：通用（换枪保留）/ 专有（绑定一种武器类别）。</summary>
+        public UpgradeScope Scope { get; }
+
+        /// <summary>专有卡绑定的武器类别；通用卡和武器卡是 Undefined。</summary>
+        public WeaponType WeaponType { get; }
+
+        /// <summary>最多能叠几张（0 = 无上限）。发牌过滤在冲刺 1 实现，这里只是数据。</summary>
+        public int MaxStacks { get; }
+
         /// <summary>只有武器卡有值：选中后换到哪把枪。</summary>
         public WeaponDefinition Weapon { get; }
 
@@ -44,6 +53,13 @@ namespace RogueTPS.Upgrades
 
         /// <summary>武器卡的模型名；不是武器卡时为 null。</summary>
         public string WeaponName => Weapon != null ? Weapon.Name : null;
+
+        /// <summary>这张卡在指定类别的武器上是否生效：通用卡恒为 true，专有卡要类别相同。</summary>
+        public bool AppliesTo(WeaponType type)
+        {
+            if (Scope != UpgradeScope.Exclusive) return true;
+            return this.WeaponType != WeaponType.Undefined && this.WeaponType == type;
+        }
 
         public UpgradeDefinition(string title, string description, UpgradeEffect effect, float value)
             : this(title, description, effect, value, UpgradeRarity.Common, null)
@@ -56,7 +72,8 @@ namespace RogueTPS.Upgrades
         }
 
         public UpgradeDefinition(string title, string description, UpgradeEffect effect, float value, UpgradeRarity rarity,
-            WeaponDefinition weapon)
+            WeaponDefinition weapon, UpgradeScope scope = UpgradeScope.General, WeaponType weaponType = WeaponType.Undefined,
+            int maxStacks = 0)
         {
             Title = title;
             Description = description;
@@ -64,6 +81,17 @@ namespace RogueTPS.Upgrades
             Value = value;
             Rarity = rarity;
             Weapon = weapon;
+            Scope = scope;
+            WeaponType = weaponType;
+            MaxStacks = Mathf.Max(0, maxStacks);
+        }
+
+        /// <summary>专有卡工厂：绑定一种武器类别，换到别的类别时休眠、换回即恢复。</summary>
+        public static UpgradeDefinition Exclusive(string title, string description, UpgradeEffect effect, float value,
+            UpgradeRarity rarity, WeaponType weaponType, int maxStacks = 0)
+        {
+            return new UpgradeDefinition(title, description, effect, value, rarity, null,
+                UpgradeScope.Exclusive, weaponType, maxStacks);
         }
     }
 
@@ -189,22 +217,22 @@ namespace RogueTPS.Upgrades
         {
             var list = new List<UpgradeDefinition>
             {
-                // —— 现有 7 条：标题、描述、效果、数值都没动，只补了稀有度 ——
-                new UpgradeDefinition("火力强化", "伤害 +25%", UpgradeEffect.Damage, 0.25f, UpgradeRarity.Common),
-                new UpgradeDefinition("快速扳机", "射速 +20%", UpgradeEffect.FireRate, 0.2f, UpgradeRarity.Common),
-                new UpgradeDefinition("急救包", "生命上限 +25，并回满", UpgradeEffect.MaxHealth, 25f, UpgradeRarity.Common),
-                new UpgradeDefinition("轻装", "移动速度 +12%", UpgradeEffect.MoveSpeed, 0.12f, UpgradeRarity.Common),
-                new UpgradeDefinition("致命瞄准", "暴击率 +15%", UpgradeEffect.CritChance, 0.15f, UpgradeRarity.Rare),
-                new UpgradeDefinition("多重射击", "每次开火多一发子弹", UpgradeEffect.Multishot, 1f, UpgradeRarity.Rare),
-                new UpgradeDefinition("以战养战", "每次击杀回复 4 点生命", UpgradeEffect.LifeOnKill, 4f, UpgradeRarity.Rare),
+                // —— 现有 7 条：标题、描述、效果、数值都没动，只补了稀有度和叠加上限（R4）——
+                new UpgradeDefinition("火力强化", "伤害 +25%", UpgradeEffect.Damage, 0.25f, UpgradeRarity.Common, null, maxStacks: 0),
+                new UpgradeDefinition("快速扳机", "射速 +20%", UpgradeEffect.FireRate, 0.2f, UpgradeRarity.Common, null, maxStacks: 6),
+                new UpgradeDefinition("急救包", "生命上限 +25，并回满", UpgradeEffect.MaxHealth, 25f, UpgradeRarity.Common, null, maxStacks: 0),
+                new UpgradeDefinition("轻装", "移动速度 +12%", UpgradeEffect.MoveSpeed, 0.12f, UpgradeRarity.Common, null, maxStacks: 4),
+                new UpgradeDefinition("致命瞄准", "暴击率 +15%", UpgradeEffect.CritChance, 0.15f, UpgradeRarity.Rare, null, maxStacks: 6),
+                new UpgradeDefinition("多重射击", "每次开火多一发子弹", UpgradeEffect.Multishot, 1f, UpgradeRarity.Rare, null, maxStacks: 2),
+                new UpgradeDefinition("以战养战", "每次击杀回复 4 点生命", UpgradeEffect.LifeOnKill, 4f, UpgradeRarity.Rare, null, maxStacks: 4),
 
                 // —— 条件型增益：条件判定在 ConditionalBuffs 里，阈值和时长是那里的字段 ——
                 new UpgradeDefinition("背水一战",
                     $"生命低于 {ConditionalBuffs.DefaultLowHealthThreshold * 100f:0}% 时伤害 +40%",
-                    UpgradeEffect.LowHealthDamage, 0.4f, UpgradeRarity.Rare),
+                    UpgradeEffect.LowHealthDamage, 0.4f, UpgradeRarity.Rare, null, maxStacks: 2),
                 new UpgradeDefinition("击杀狂热",
                     $"击杀后 {ConditionalBuffs.DefaultKillFrenzyDuration:0.#} 秒内射速 +35%",
-                    UpgradeEffect.KillFrenzy, 0.35f, UpgradeRarity.Rare),
+                    UpgradeEffect.KillFrenzy, 0.35f, UpgradeRarity.Rare, null, maxStacks: 2),
             };
 
             // —— 武器卡：14 把枪各一张 ——
