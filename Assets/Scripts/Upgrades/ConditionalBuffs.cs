@@ -49,16 +49,28 @@ namespace RogueTPS.Upgrades
         /// <summary>绑定玩家武器和生命；重复绑定会先退掉旧的击杀事件。</summary>
         public void Bind(PlayerWeapon weapon, PlayerHealth health)
         {
-            if (_weapon != null) _weapon.EnemyKilled -= OnEnemyKilled;
+            if (_weapon != null)
+            {
+                _weapon.EnemyKilled -= OnEnemyKilled;
+                _weapon.WeaponSwapped -= OnWeaponSwapped;
+            }
             _weapon = weapon;
             _health = health;
-            if (_weapon != null) _weapon.EnemyKilled += OnEnemyKilled;
+            if (_weapon != null)
+            {
+                _weapon.EnemyKilled += OnEnemyKilled;
+                _weapon.WeaponSwapped += OnWeaponSwapped;
+            }
             Apply();
         }
 
         private void OnDestroy()
         {
-            if (_weapon != null) _weapon.EnemyKilled -= OnEnemyKilled;
+            if (_weapon != null)
+            {
+                _weapon.EnemyKilled -= OnEnemyKilled;
+                _weapon.WeaponSwapped -= OnWeaponSwapped;
+            }
         }
 
         public void AddLowHealthDamage(float bonus)
@@ -78,6 +90,13 @@ namespace RogueTPS.Upgrades
         {
             if (KillFrenzyBonus <= 0f) return;
             _frenzyTimer = killFrenzyDuration;
+            Apply();
+        }
+
+        /// <summary>换枪：击杀狂热的剩余计时清零（S2 瞬态状态换枪清零）。</summary>
+        private void OnWeaponSwapped()
+        {
+            _frenzyTimer = 0f;
             Apply();
         }
 
