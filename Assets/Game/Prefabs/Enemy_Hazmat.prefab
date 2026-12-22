@@ -578,5 +578,5 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   healthPickupPrefab: {fileID: 4596939395819742254, guid: 9adf453506a74e0a9409993bfd78a8a2,
     type: 3}
-  dropChance: 1
-  guaranteedEveryKills: 20
+  dropChance: 0.2
+  guaranteedEveryKills: 8

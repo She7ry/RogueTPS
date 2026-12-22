@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using RogueTPS.Enemies;
 using RogueTPS.Game;
+using RogueTPS.Props;
 using UnityEngine;
 
 namespace RogueTPS.Waves
@@ -310,6 +311,13 @@ namespace RogueTPS.Waves
 
             if (scale > 0f && !Mathf.Approximately(scale, 1f))
                 go.transform.localScale = go.transform.localScale * scale;
+
+            // Boss 必掉血包（R6）：Boss 和普通敌人共用预制体，只能运行时覆盖这一只的掉落概率。
+            if (kind == EnemyKind.Boss)
+            {
+                var dropper = go.GetComponent<HealthPickupDropper>();
+                if (dropper != null) dropper.ForceAlwaysDrop();
+            }
 
             return true;
         }
