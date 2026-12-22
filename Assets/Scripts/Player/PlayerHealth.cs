@@ -1,11 +1,12 @@
 using System;
 using RogueTPS.Audio;
 using RogueTPS.Characters;
+using RogueTPS.Combat;
 using UnityEngine;
 
 namespace RogueTPS.Player
 {
-    public sealed class PlayerHealth : MonoBehaviour
+    public sealed class PlayerHealth : MonoBehaviour, IDamageable
     {
         [SerializeField] private float maxHealth = 100f;
 
@@ -29,15 +30,25 @@ namespace RogueTPS.Player
             _visual = GetComponent<CharacterVisual>();
         }
 
-        public void TakeDamage(float amount)
+        /// <summary>扣血；返回实际扣掉的生命。已死亡或 amount &lt;= 0 时返回 0 且不触发任何事件。</summary>
+        public float TakeDamage(float amount, Vector3 hitPoint)
         {
-            if (IsDead || amount <= 0f) return;
+            if (IsDead || amount <= 0f) return 0f;
+
+            float before = Health;
             Health = Mathf.Max(0f, Health - amount);
             SfxPlayer.PlayHurt();
             if (_visual != null) _visual.PlayFlash();
             Damaged?.Invoke(amount);
             Changed?.Invoke(Health, maxHealth);
             if (Health <= 0f) Died?.Invoke();
+            return before - Health;
+        }
+
+        /// <summary>不带命中点的受击入口（近战、弹丸等）：转调 TakeDamage(float, Vector3)。</summary>
+        public void TakeDamage(float amount)
+        {
+            TakeDamage(amount, transform.position);
         }
 
         public void Heal(float amount)

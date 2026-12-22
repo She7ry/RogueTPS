@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using RogueTPS.Audio;
+using RogueTPS.Combat;
 using RogueTPS.Enemies;
 using RogueTPS.Fx;
 using UnityEngine;
@@ -10,7 +11,7 @@ namespace RogueTPS.Props
     /// 爆炸桶：累计受到 damageToExplode 伤害后爆炸，对 explosionRadius 内的敌人各扣一次 explosionDamage，然后销毁自己。
     /// 受击入口是 TakeDamage(float)：武器线命中非敌人时需要调用它（见交付说明的接口需求）。
     /// </summary>
-    public sealed class ExplosiveBarrel : MonoBehaviour
+    public sealed class ExplosiveBarrel : MonoBehaviour, IDamageable
     {
         [SerializeField] private float damageToExplode = 30f;
         [SerializeField] private float explosionRadius = 5f;
@@ -24,6 +25,9 @@ namespace RogueTPS.Props
         /// <summary>是否已经爆炸。</summary>
         public bool IsExploded => _exploded;
 
+        /// <summary>IDamageable：爆炸桶的"死亡"就是已经爆炸。</summary>
+        public bool IsDead => _exploded;
+
         /// <summary>已经累计受到的伤害。</summary>
         public float DamageTaken { get; private set; }
 
@@ -32,13 +36,20 @@ namespace RogueTPS.Props
             _collider = GetComponent<Collider>();
         }
 
-        /// <summary>受击入口：武器线命中非敌人时调用。已经爆炸或伤害不为正时直接返回。</summary>
-        public void TakeDamage(float amount)
+        /// <summary>受击入口：武器线和范围伤害都走这里。返回本次计入的伤害；已经爆炸或伤害不为正时返回 0。</summary>
+        public float TakeDamage(float amount, Vector3 hitPoint)
         {
-            if (_exploded || amount <= 0f) return;
+            if (_exploded || amount <= 0f) return 0f;
             DamageTaken += amount;
             SfxPlayer.PlayHit();
             if (DamageTaken >= damageToExplode) Explode();
+            return amount;
+        }
+
+        /// <summary>不带命中点的受击入口（迁移期保留）：转调 TakeDamage(float, Vector3)。</summary>
+        public void TakeDamage(float amount)
+        {
+            TakeDamage(amount, transform.position);
         }
 
         /// <summary>立刻爆炸。已经爆炸过时什么也不做。</summary>
