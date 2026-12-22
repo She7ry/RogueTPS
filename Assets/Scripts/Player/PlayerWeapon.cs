@@ -42,6 +42,12 @@ namespace RogueTPS.Player
         // —— 本次开火暂存（Fire 开始时清空）——
         private readonly Dictionary<IDamageable, DirectAccumulator> _direct = new Dictionary<IDamageable, DirectAccumulator>();
         private readonly Dictionary<EnemyHealth, float> _perTargetCache = new Dictionary<EnemyHealth, float>();
+        private readonly HashSet<IDamageable> _pelletHits = new HashSet<IDamageable>();
+        private readonly RaycastHit[] _hits = new RaycastHit[64];
+        private static readonly IComparer<RaycastHit> DistanceComparer = new RaycastHitDistanceComparer();
+
+        /// <summary>穿透链上每多穿一个目标，伤害乘以这个系数（冲刺 2 的贯穿弹卡到来时再迁入数值模型）。</summary>
+        private const float PierceDamageRetention = 0.75f;
         private WeaponDefinition _fireWeapon;
         private float _fireRange;
         private float _fireSpread;
@@ -244,28 +250,51 @@ namespace RogueTPS.Player
             }
             dir = ApplySpread(dir, _fireSpread);
 
-            Vector3 end = muzzle + dir * _fireRange;
-            if (Physics.Raycast(muzzle, dir, out RaycastHit hit, _fireRange, hitMask, QueryTriggerInteraction.Ignore))
-            {
-                end = hit.point;
+            _pelletHits.Clear();
 
-                // 命中路由只认接口：敌人、爆炸桶都走这一条；墙和血包没有 IDamageable，不结算伤害。
-                IDamageable target = hit.collider.GetComponentInParent<IDamageable>();
-                if (target != null && !target.IsDead)
+            int maxTargets = _fireWeapon != null ? Mathf.Max(1, _fireWeapon.MaxHitTargets) : 1;
+            Vector3 end = muzzle + dir * _fireRange;
+            int count = Physics.RaycastNonAlloc(muzzle, dir, _hits, _fireRange, hitMask, QueryTriggerInteraction.Ignore);
+            if (count > 0)
+            {
+                System.Array.Sort(_hits, 0, count, DistanceComparer);
+
+                int hitCount = 0;
+                for (int i = 0; i < count; i++)
                 {
+                    RaycastHit hit = _hits[i];
+
+                    // 命中路由只认接口：敌人、爆炸桶都走这一条；墙和地面没有 IDamageable，阻断这条射线。
+                    IDamageable target = hit.collider.GetComponentInParent<IDamageable>();
+                    if (target == null)
+                    {
+                        end = hit.point;
+                        ImpactFlash.Spawn(hit.point - dir * 0.05f, 0.12f);
+                        break;
+                    }
+
+                    if (target.IsDead) continue;
+                    if (!_pelletHits.Add(target)) continue; // 同一对象多个碰撞体：这一颗弹丸只算一次
+
+                    hitCount++;
+                    end = hit.point;
+
                     bool isEnemy = target is EnemyHealth;
                     float perTarget = isEnemy ? ResolvePerTargetMultiplier((EnemyHealth)target) : 1f;
-                    float dealt = _fireDamage * FalloffRatio(hit.distance) * perTarget;
+                    float retention = Mathf.Pow(PierceDamageRetention, hitCount - 1);
+                    float dealt = _fireDamage * FalloffRatio(hit.distance) * perTarget * retention;
                     bool crit = isEnemy && Random.value < _fireCritChance;
                     if (crit) dealt *= critMultiplier;
 
                     target.TakeDamage(dealt, hit.point);
                     AccumulateDirect(target, dealt, crit, hit.point, dir);
+                    ImpactFlash.Spawn(hit.point - dir * 0.05f, 0.12f);
 
                     // 击杀处理留在击杀发生的那一刻：回血和 EnemyKilled。
                     if (isEnemy && target.IsDead) HandleKill();
+
+                    if (hitCount >= maxTargets) break;
                 }
-                ImpactFlash.Spawn(hit.point - dir * 0.05f, 0.12f);
             }
             Tracer.Spawn(muzzle, end);
         }
@@ -354,6 +383,15 @@ namespace RogueTPS.Player
             public bool Crit;
             public Vector3 Point;
             public Vector3 Dir;
+        }
+
+        /// <summary>按命中距离升序排列穿透链上的命中。</summary>
+        private sealed class RaycastHitDistanceComparer : IComparer<RaycastHit>
+        {
+            public int Compare(RaycastHit a, RaycastHit b)
+            {
+                return a.distance.CompareTo(b.distance);
+            }
         }
 
         private Vector3 GetAimPoint()
