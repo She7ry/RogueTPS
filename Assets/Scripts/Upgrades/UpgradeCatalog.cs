@@ -223,7 +223,7 @@ namespace RogueTPS.Upgrades
                 new UpgradeDefinition("急救包", "生命上限 +25，并回满", UpgradeEffect.MaxHealth, 25f, UpgradeRarity.Common, null, maxStacks: 0),
                 new UpgradeDefinition("轻装", "移动速度 +12%", UpgradeEffect.MoveSpeed, 0.12f, UpgradeRarity.Common, null, maxStacks: 4),
                 new UpgradeDefinition("致命瞄准", "暴击率 +15%", UpgradeEffect.CritChance, 0.15f, UpgradeRarity.Rare, null, maxStacks: 6),
-                new UpgradeDefinition("多重射击", "每次开火多一发子弹", UpgradeEffect.Multishot, 1f, UpgradeRarity.Rare, null, maxStacks: 2),
+                new UpgradeDefinition("多重射击", "每次开火 +1 弹丸（霰弹类 +3），最多叠 2 层", UpgradeEffect.Multishot, 1f, UpgradeRarity.Rare, null, maxStacks: 2),
                 new UpgradeDefinition("以战养战", "每次击杀回复 4 点生命", UpgradeEffect.LifeOnKill, 4f, UpgradeRarity.Rare, null, maxStacks: 4),
 
                 // —— 条件型增益：条件判定在 ConditionalBuffs 里，阈值和时长是那里的字段 ——
