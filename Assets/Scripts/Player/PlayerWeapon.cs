@@ -47,6 +47,8 @@ namespace RogueTPS.Player
         private readonly List<float> _splashAmounts = new List<float>();
         private readonly Dictionary<IDamageable, float> _splash = new Dictionary<IDamageable, float>();
         private readonly RaycastHit[] _hits = new RaycastHit[64];
+        private readonly Collider[] _overlaps = new Collider[64];
+        private readonly List<(IDamageable Target, float Distance, Vector3 Dir)> _meleeCandidates = new List<(IDamageable, float, Vector3)>();
         private static readonly IComparer<RaycastHit> DistanceComparer = new RaycastHitDistanceComparer();
 
         /// <summary>穿透链上每多穿一个目标，伤害乘以这个系数（冲刺 2 的贯穿弹卡到来时再迁入数值模型）。</summary>
@@ -383,9 +385,78 @@ namespace RogueTPS.Player
             return mask;
         }
 
-        /// <summary>近战挥击；步骤 7 填实现。</summary>
+        /// <summary>
+        /// 近战：多重射击的每一层多一次独立挥击。每次挥击按水平夹角筛选、按距离升序取前 MaxHitTargets 个，
+        /// 每个目标受全额伤害（没有衰减和穿透衰减）；前一次挥击打死的敌人会从后续挥击里消失。
+        /// </summary>
         private void FireMelee()
         {
+            WeaponDefinition weapon = _fireWeapon;
+            if (weapon == null) return;
+
+            int swings = EffectivePelletCount;
+            Vector3 origin = transform.position;
+            Vector3 forward = transform.forward;
+            forward.y = 0f;
+            if (forward.sqrMagnitude < 0.0001f) forward = Vector3.forward;
+            forward.Normalize();
+
+            float halfArc = Mathf.Max(0f, weapon.MeleeArcDegrees) * 0.5f;
+            int maxTargets = Mathf.Max(1, weapon.MaxHitTargets);
+
+            for (int s = 0; s < swings; s++)
+            {
+                int count = Physics.OverlapSphereNonAlloc(origin, _fireRange, _overlaps, hitMask, QueryTriggerInteraction.Ignore);
+                _meleeCandidates.Clear();
+                var seen = new HashSet<IDamageable>();
+
+                for (int i = 0; i < count; i++)
+                {
+                    Collider col = _overlaps[i];
+                    if (col == null) continue;
+
+                    IDamageable target = col.GetComponentInParent<IDamageable>();
+                    if (target == null || target.IsDead) continue;
+                    if (!seen.Add(target)) continue; // 同一对象多个碰撞体只算一次
+
+                    Vector3 to = RootOf(target, origin) - origin;
+                    to.y = 0f;
+                    float distance = to.magnitude;
+                    Vector3 dir = distance > 0.001f ? to / distance : forward;
+                    float angle = distance > 0.001f ? Vector3.Angle(forward, dir) : 0f;
+                    if (angle > halfArc) continue;
+
+                    _meleeCandidates.Add((target, distance, dir));
+                }
+
+                _meleeCandidates.Sort((a, b) => a.Distance.CompareTo(b.Distance));
+
+                int hits = 0;
+                for (int i = 0; i < _meleeCandidates.Count && hits < maxTargets; i++)
+                {
+                    IDamageable target = _meleeCandidates[i].Target;
+                    if (target == null || target.IsDead) continue; // 上一次挥击可能已经打死它
+
+                    bool isEnemy = target is EnemyHealth;
+                    float perTarget = isEnemy ? ResolvePerTargetMultiplier((EnemyHealth)target) : 1f;
+                    float dealt = _fireDamage * perTarget; // 近战没有距离衰减，也没有穿透衰减
+                    bool crit = isEnemy && Random.value < _fireCritChance;
+                    if (crit) dealt *= critMultiplier;
+
+                    Vector3 point = RootOf(target, origin);
+                    target.TakeDamage(dealt, point);
+                    AccumulateDirect(target, dealt, crit, point, _meleeCandidates[i].Dir);
+                    ImpactFlash.Spawn(point + Vector3.up, 0.12f);
+
+                    if (isEnemy && target.IsDead) HandleKill();
+                    hits++;
+                }
+            }
+        }
+
+        private static Vector3 RootOf(IDamageable target, Vector3 fallback)
+        {
+            return target is Component component ? component.transform.position : fallback;
         }
 
         /// <summary>本次开火对该目标的直击伤害倍率：同一个敌人只求值 1 次（D3）。</summary>
