@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using RogueTPS.Audio;
 using RogueTPS.Characters;
 using RogueTPS.Combat;
@@ -37,6 +38,16 @@ namespace RogueTPS.Player
         private ConditionalBuffs _conditional;
         private float _cooldown;
         private Vector3 _aimPoint;
+
+        // —— 本次开火暂存（Fire 开始时清空）——
+        private readonly Dictionary<IDamageable, DirectAccumulator> _direct = new Dictionary<IDamageable, DirectAccumulator>();
+        private readonly Dictionary<EnemyHealth, float> _perTargetCache = new Dictionary<EnemyHealth, float>();
+        private WeaponDefinition _fireWeapon;
+        private float _fireRange;
+        private float _fireSpread;
+        private float _fireCritChance;
+        private float _fireDamage;
+        private float _fireKnockback;
 
         /// <summary>当前瞄准点（屏幕中心射线打到的地方）。角色朝向也用它。</summary>
         public Vector3 AimPoint => _aimPoint;
@@ -104,7 +115,7 @@ namespace RogueTPS.Player
         /// <summary>每次扣扳机触发一次（多弹丸时也只触发一次）。冲刺 2 的机制卡可以订阅它。</summary>
         public event System.Action ShotFired;
 
-        /// <summary>每次真的打中一个 IDamageable 时触发：参数是目标、本次伤害、是否暴击。打墙、打血包不触发。</summary>
+        /// <summary>每次开火、每个被直接命中的 IDamageable 触发一次：参数是目标、本次开火对该目标的直击合计伤害、是否有过暴击。溅射目标、打墙、打血包不触发。</summary>
         public event System.Action<IDamageable, float, bool> ShotHit;
 
         /// <summary>换枪完成时触发（开局初始化不触发）。冲刺 1 的瞬态状态（压制层数、待暴击标记、狂热计时）订阅它清零。</summary>
@@ -182,66 +193,161 @@ namespace RogueTPS.Player
 
         private void Fire()
         {
+            // 本次开火的数值快照：读一次，整次开火共用。
+            _fireWeapon = Stats.Base;
+            _fireRange = EffectiveRange;
+            _fireSpread = EffectiveSpreadDegrees;
+            _fireCritChance = EffectiveCritChance;
+            _fireDamage = EffectiveDamage;
+            _fireKnockback = EffectiveKnockbackImpulse;
+
             Vector3 muzzle = transform.TransformPoint(muzzleOffset);
             Vector3 baseDir = _aimPoint - muzzle;
             if (baseDir.sqrMagnitude < 0.01f) baseDir = transform.forward;
             baseDir.Normalize();
 
-            int pellets = EffectiveMultishot;
-            float spread = EffectiveSpreadDegrees;
-            float shotRange = EffectiveRange;
+            _direct.Clear();
+            _perTargetCache.Clear();
 
             ShotFired?.Invoke();
 
-            for (int i = 0; i < pellets; i++)
+            if (_fireWeapon != null && _fireWeapon.IsMelee)
             {
-                Vector3 dir = baseDir;
-                if (pellets > 1)
-                    dir = (dir + transform.right * ((i - (pellets - 1) * 0.5f) * 0.07f)).normalized;
-                dir = ApplySpread(dir, spread);
-
-                Vector3 end = muzzle + dir * shotRange;
-                if (Physics.Raycast(muzzle, dir, out RaycastHit hit, shotRange, hitMask, QueryTriggerInteraction.Ignore))
-                {
-                    end = hit.point;
-
-                    // 命中路由只认接口：敌人、爆炸桶都走这一条；墙和血包没有 IDamageable，不结算伤害。
-                    IDamageable target = hit.collider.GetComponentInParent<IDamageable>();
-                    if (target != null && !target.IsDead)
-                    {
-                        bool isEnemy = target is EnemyHealth;
-                        float perTarget = isEnemy && PerTargetDamageMultiplier != null
-                            ? PerTargetDamageMultiplier((EnemyHealth)target)
-                            : 1f;
-                        bool crit = isEnemy && Random.value < EffectiveCritChance;
-                        float shotDamage = EffectiveDamage * perTarget;
-                        float dealt = crit ? shotDamage * critMultiplier : shotDamage;
-                        target.TakeDamage(dealt, hit.point);
-                        bool killed = target.IsDead;
-                        ShotHit?.Invoke(target, dealt, crit);
-
-                        if (isEnemy)
-                        {
-                            DamageText.Spawn(hit.point + Vector3.up * 0.35f, dealt, crit);
-
-                            var enemyController = hit.collider.GetComponentInParent<EnemyController>();
-                            if (enemyController != null) enemyController.ApplyKnockback(dir * EffectiveKnockbackImpulse);
-
-                            if (killed)
-                            {
-                                if (EffectiveLifeOnKill > 0f && _health != null) _health.Heal(EffectiveLifeOnKill);
-                                EnemyKilled?.Invoke();
-                            }
-                        }
-                    }
-                    ImpactFlash.Spawn(hit.point - dir * 0.05f, 0.12f);
-                }
-                Tracer.Spawn(muzzle, end);
+                FireMelee();
+            }
+            else
+            {
+                int pellets = EffectivePelletCount;
+                for (int i = 0; i < pellets; i++) TracePellet(i, muzzle, baseDir);
             }
 
+            ApplySplash();
+            FlushDirectEvents();
+
             ImpactFlash.Spawn(muzzle + baseDir * 0.15f, 0.22f);
-            if (visual != null) visual.PlayShoot();
+            if (visual != null)
+            {
+                if (_fireWeapon != null && _fireWeapon.IsMelee) visual.PlayPunch();
+                else visual.PlayShoot();
+            }
             SfxPlayer.PlayShoot();
+        }
+
+        /// <summary>追踪一颗弹丸：固定偏角 → 独立散布 → 命中结算（伤害即时生效，事件先累加到开火结束再合并触发）。</summary>
+        private void TracePellet(int index, Vector3 muzzle, Vector3 baseDir)
+        {
+            Vector3 dir = baseDir;
+            if (index > 0)
+            {
+                Vector3 upAxis = aimCamera != null ? aimCamera.transform.up : Vector3.up;
+                dir = Quaternion.AngleAxis(FixedOffsetDegrees(index), upAxis) * dir;
+            }
+            dir = ApplySpread(dir, _fireSpread);
+
+            Vector3 end = muzzle + dir * _fireRange;
+            if (Physics.Raycast(muzzle, dir, out RaycastHit hit, _fireRange, hitMask, QueryTriggerInteraction.Ignore))
+            {
+                end = hit.point;
+
+                // 命中路由只认接口：敌人、爆炸桶都走这一条；墙和血包没有 IDamageable，不结算伤害。
+                IDamageable target = hit.collider.GetComponentInParent<IDamageable>();
+                if (target != null && !target.IsDead)
+                {
+                    bool isEnemy = target is EnemyHealth;
+                    float perTarget = isEnemy ? ResolvePerTargetMultiplier((EnemyHealth)target) : 1f;
+                    float dealt = _fireDamage * perTarget;
+                    bool crit = isEnemy && Random.value < _fireCritChance;
+                    if (crit) dealt *= critMultiplier;
+
+                    target.TakeDamage(dealt, hit.point);
+                    AccumulateDirect(target, dealt, crit, hit.point, dir);
+
+                    // 击杀处理留在击杀发生的那一刻：回血和 EnemyKilled。
+                    if (isEnemy && target.IsDead) HandleKill();
+                }
+                ImpactFlash.Spawn(hit.point - dir * 0.05f, 0.12f);
+            }
+            Tracer.Spawn(muzzle, end);
+        }
+
+        /// <summary>额外弹丸的固定偏角（R1）：第 2 发 −3°、第 3 发 +3°，之后 ±3° 交替，不递增。</summary>
+        private static float FixedOffsetDegrees(int index)
+        {
+            if (index <= 0) return 0f;
+            return index % 2 == 1 ? -3f : 3f;
+        }
+
+        /// <summary>距离衰减比例；步骤 4 填实现。</summary>
+        private float FalloffRatio(float distance)
+        {
+            return 1f;
+        }
+
+        /// <summary>溅射结算；步骤 6 填实现。</summary>
+        private void ApplySplash()
+        {
+        }
+
+        /// <summary>近战挥击；步骤 7 填实现。</summary>
+        private void FireMelee()
+        {
+        }
+
+        /// <summary>本次开火对该目标的直击伤害倍率：同一个敌人只求值 1 次（D3）。</summary>
+        private float ResolvePerTargetMultiplier(EnemyHealth enemy)
+        {
+            if (_perTargetCache.TryGetValue(enemy, out float cached)) return cached;
+            float value = PerTargetDamageMultiplier != null ? PerTargetDamageMultiplier(enemy) : 1f;
+            _perTargetCache[enemy] = value;
+            return value;
+        }
+
+        private void AccumulateDirect(IDamageable target, float damage, bool crit, Vector3 point, Vector3 dir)
+        {
+            if (_direct.TryGetValue(target, out DirectAccumulator acc))
+            {
+                acc.Damage += damage;
+                acc.Crit |= crit;
+                acc.Point = point;
+                acc.Dir = dir;
+                _direct[target] = acc;
+                return;
+            }
+            _direct[target] = new DirectAccumulator { Damage = damage, Crit = crit, Point = point, Dir = dir };
+        }
+
+        /// <summary>开火结束：对每个被直击的目标各触发一次 ShotHit、一次飘字、一次击退（D3）。</summary>
+        private void FlushDirectEvents()
+        {
+            foreach (var pair in _direct)
+            {
+                IDamageable target = pair.Key;
+                DirectAccumulator acc = pair.Value;
+                ShotHit?.Invoke(target, acc.Damage, acc.Crit);
+
+                if (target is EnemyHealth enemy)
+                {
+                    DamageText.Spawn(acc.Point + Vector3.up * 0.35f, acc.Damage, acc.Crit);
+                    var controller = enemy.GetComponent<EnemyController>();
+                    if (controller != null) controller.ApplyKnockback(acc.Dir * _fireKnockback);
+                }
+            }
+            _direct.Clear();
+        }
+
+        /// <summary>武器击杀敌人：回血 + 触发 EnemyKilled（直击与溅射共用）。</summary>
+        private void HandleKill()
+        {
+            if (EffectiveLifeOnKill > 0f && _health != null) _health.Heal(EffectiveLifeOnKill);
+            EnemyKilled?.Invoke();
+        }
+
+        private struct DirectAccumulator
+        {
+            public float Damage;
+            public bool Crit;
+            public Vector3 Point;
+            public Vector3 Dir;
         }
 
         private Vector3 GetAimPoint()
