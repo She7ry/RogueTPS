@@ -136,10 +136,10 @@ namespace RogueTPS.UI
                 bool has = i < offer.Count;
                 UpgradeDefinition upgrade = has ? offer[i] : null;
                 _cardTitles[i].text = has ? upgrade.Title : "";
-                _cardDescriptions[i].text = has ? upgrade.Description : "";
+                _cardDescriptions[i].text = has ? CardDescription(upgrade) + DormantHint(upgrade) : "";
                 _cardRarities[i].text = has ? RarityLabel(upgrade) : "";
                 _cardRarities[i].color = has ? RarityColor(upgrade.Rarity) : TextColor;
-                _cardImages[i].color = has ? CardColorFor(upgrade.Rarity) : CardColor;
+                _cardImages[i].color = has ? CardColorFor(upgrade) : CardColor;
             }
             RefreshReroll();
             _upgradePanel.SetActive(true);
@@ -158,7 +158,38 @@ namespace RogueTPS.UI
             string rarity = upgrade.Rarity == UpgradeRarity.Epic ? "史诗"
                 : upgrade.Rarity == UpgradeRarity.Rare ? "稀有"
                 : "普通";
-            return upgrade.IsWeapon ? $"武器 · {rarity}" : rarity;
+
+            if (upgrade.IsWeapon) return $"武器 · {WeaponTypeInfo.DisplayName(upgrade.Weapon.WeaponType)} · {rarity}";
+            if (upgrade.Scope == UpgradeScope.Exclusive) return $"{WeaponTypeInfo.DisplayName(upgrade.WeaponType)} 专有 · {rarity}";
+            return $"通用 · {rarity}";
+        }
+
+        /// <summary>卡面描述：武器卡用数值表生成的描述；专有卡在末尾追加换枪休眠说明。</summary>
+        private static string CardDescription(UpgradeDefinition upgrade)
+        {
+            if (upgrade.IsWeapon) return upgrade.Weapon.Description;
+            if (upgrade.Scope == UpgradeScope.Exclusive)
+            {
+                return $"{upgrade.Description}\n换枪后休眠，换回{WeaponTypeInfo.DisplayName(upgrade.WeaponType)}类重新生效";
+            }
+            return upgrade.Description;
+        }
+
+        /// <summary>武器卡卡面的换枪休眠提示（R8）：按该卡类别统计当前处于休眠的专有卡数量。</summary>
+        private string DormantHint(UpgradeDefinition upgrade)
+        {
+            if (_game == null || !upgrade.IsWeapon) return string.Empty;
+
+            WeaponType type = upgrade.Weapon.WeaponType;
+            int dormant = 0;
+            IReadOnlyList<GameDirector.AcquiredBuff> buffs = _game.AcquiredBuffs;
+            for (int i = 0; i < buffs.Count; i++)
+            {
+                UpgradeDefinition card = buffs[i].Card;
+                if (card.Scope == UpgradeScope.Exclusive && card.WeaponType == type && !buffs[i].IsActive) dormant++;
+            }
+            if (dormant <= 0) return string.Empty;
+            return $"\n换枪后休眠：{WeaponTypeInfo.DisplayName(type)}专有 ×{dormant}";
         }
 
         private static Color RarityColor(UpgradeRarity rarity)
@@ -171,10 +202,14 @@ namespace RogueTPS.UI
             }
         }
 
-        /// <summary>卡片底色：按稀有度往底色里掺一点稀有度颜色。</summary>
-        private static Color CardColorFor(UpgradeRarity rarity)
+        /// <summary>卡片底色：专有卡往底色里掺 16% 类别色，其他卡掺 16% 稀有度颜色。</summary>
+        private static Color CardColorFor(UpgradeDefinition upgrade)
         {
-            return Color.Lerp(CardColor, RarityColor(rarity), 0.16f);
+            if (upgrade.Scope == UpgradeScope.Exclusive)
+            {
+                return Color.Lerp(CardColor, WeaponTypeInfo.Color(upgrade.WeaponType), 0.16f);
+            }
+            return Color.Lerp(CardColor, RarityColor(upgrade.Rarity), 0.16f);
         }
 
         public void HideUpgrades()
