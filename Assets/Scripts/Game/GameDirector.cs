@@ -235,26 +235,19 @@ namespace RogueTPS.Game
         {
             switch (upgrade.Effect)
             {
+                // 武器数值类（伤害 / 射速 / 暴击率 / 多重射击 / 击杀回血）：统一走数值模型，按 Scope 路由。
                 case UpgradeEffect.Damage:
-                    if (PlayerWeapon != null) PlayerWeapon.Damage *= 1f + upgrade.Value;
-                    break;
                 case UpgradeEffect.FireRate:
-                    if (PlayerWeapon != null) PlayerWeapon.FireRate *= 1f + upgrade.Value;
+                case UpgradeEffect.CritChance:
+                case UpgradeEffect.Multishot:
+                case UpgradeEffect.LifeOnKill:
+                    ApplyWeaponStatUpgrade(upgrade);
                     break;
                 case UpgradeEffect.MaxHealth:
                     if (PlayerHealth != null) PlayerHealth.AddMaxHealth(upgrade.Value, true);
                     break;
                 case UpgradeEffect.MoveSpeed:
                     if (PlayerController != null) PlayerController.MoveSpeed *= 1f + upgrade.Value;
-                    break;
-                case UpgradeEffect.CritChance:
-                    if (PlayerWeapon != null) PlayerWeapon.CritChance += upgrade.Value;
-                    break;
-                case UpgradeEffect.Multishot:
-                    if (PlayerWeapon != null) PlayerWeapon.Multishot += Mathf.RoundToInt(upgrade.Value);
-                    break;
-                case UpgradeEffect.LifeOnKill:
-                    if (PlayerWeapon != null) PlayerWeapon.LifeOnKill += upgrade.Value;
                     break;
                 case UpgradeEffect.Weapon:
                     ApplyWeapon(upgrade.Weapon);
@@ -269,8 +262,21 @@ namespace RogueTPS.Game
         }
 
         /// <summary>
+        /// 武器数值类增益：翻译成 WeaponModifiers，按 Scope 路由——通用进通用层，专有进它绑定类别的专有槽。
+        /// 同名修正加法累加、通用层与专有层相乘，都由 PlayerWeapon 里的数值模型负责。
+        /// </summary>
+        private void ApplyWeaponStatUpgrade(UpgradeDefinition upgrade)
+        {
+            if (PlayerWeapon == null) return;
+            if (!WeaponModifiers.TryFromEffect(upgrade.Effect, upgrade.Value, out WeaponModifiers modifier)) return;
+
+            if (upgrade.Scope == UpgradeScope.Exclusive) PlayerWeapon.AddExclusiveModifier(upgrade.WeaponType, modifier);
+            else PlayerWeapon.AddGeneralModifier(modifier);
+        }
+
+        /// <summary>
         /// 武器卡：按数值表整项改写枪的伤害 / 射速 / 射程 / 散布 / 击退，并切到同名模型。
-        /// 暴击率、多重射击、击杀回血是增益叠出来的，换枪不动。
+        /// 通用修正保留；专有修正按武器类别切槽（换到别的类别休眠、换回恢复）；暴击率、多重射击、击杀回血是玩家固有基线，换枪不动。
         /// </summary>
         private void ApplyWeapon(WeaponDefinition weapon)
         {
@@ -281,14 +287,7 @@ namespace RogueTPS.Game
                 return;
             }
 
-            if (PlayerWeapon != null)
-            {
-                PlayerWeapon.Damage = weapon.Damage;
-                PlayerWeapon.FireRate = weapon.FireRate;
-                PlayerWeapon.Range = weapon.Range;
-                PlayerWeapon.SpreadDegrees = weapon.SpreadDegrees;
-                PlayerWeapon.KnockbackImpulse = weapon.KnockbackImpulse;
-            }
+            if (PlayerWeapon != null) PlayerWeapon.ApplyBase(weapon);
 
             if (_visual != null) _visual.ShowOnlyWeapon(weapon.Name);
             CurrentWeaponName = weapon.Name;
@@ -312,6 +311,14 @@ namespace RogueTPS.Game
             _conditionalBuffs = go.GetComponent<ConditionalBuffs>();
             if (_conditionalBuffs == null) _conditionalBuffs = go.AddComponent<ConditionalBuffs>();
             _conditionalBuffs.Bind(PlayerWeapon, PlayerHealth);
+
+            if (PlayerWeapon != null)
+            {
+                // 开局按当前武器的数值表对齐（预制体上的值和 AK 行一致，这里数值零变化）；初始化不触发 WeaponSwapped。
+                WeaponDefinition startWeapon = WeaponCatalog.Find(CurrentWeaponName);
+                if (startWeapon != null) PlayerWeapon.ApplyBase(startWeapon, notifySwap: false);
+                PlayerWeapon.BindConditional(_conditionalBuffs);
+            }
 
             if (cameraRig != null)
             {
