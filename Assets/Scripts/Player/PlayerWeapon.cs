@@ -44,15 +44,16 @@ namespace RogueTPS.Player
         /// <summary>当前武器的类别（专有增益按它分槽）。</summary>
         public WeaponType CurrentWeaponType => Stats.CurrentType;
 
-        // —— 迁移期保留的"基础值读写"包装：读当前基础值；写会改写当前基础数值表里的那一项。冲刺 0 收尾后删除 setter。——
-        public float Damage { get => BaseDamage; set => OverrideBase(value, null, null, null, null); }
-        public float FireRate { get => BaseFireRate; set => OverrideBase(null, value, null, null, null); }
-        public float CritChance { get => critChance; set { critChance = Mathf.Clamp01(value); ApplyIntrinsic(); } }
-        public int Multishot { get => multishot; set { multishot = Mathf.Max(1, value); ApplyIntrinsic(); } }
-        public float LifeOnKill { get => lifeOnKill; set { lifeOnKill = value; ApplyIntrinsic(); } }
-        public float Range { get => BaseRange; set => OverrideBase(null, null, Mathf.Max(0.5f, value), null, null); }
-        public float SpreadDegrees { get => BaseSpread; set => OverrideBase(null, null, null, Mathf.Max(0f, value), null); }
-        public float KnockbackImpulse { get => BaseKnockback; set => OverrideBase(null, null, null, null, Mathf.Max(0f, value)); }
+        // —— 基础值只读视图：前 5 项读当前武器的基础数值表，后 3 项是玩家固有基线。
+        //    改数值只能走 ApplyBase（换武器）、AddGeneralModifier / AddExclusiveModifier（增益）。——
+        public float Damage => BaseDamage;
+        public float FireRate => BaseFireRate;
+        public float CritChance => critChance;
+        public int Multishot => multishot;
+        public float LifeOnKill => lifeOnKill;
+        public float Range => BaseRange;
+        public float SpreadDegrees => BaseSpread;
+        public float KnockbackImpulse => BaseKnockback;
 
         /// <summary>兼容旧代码的只读视图：条件型增益对伤害的倍率（1 = 无加成）。实际值来自 ConditionalBuffs。</summary>
         public float DamageBonusMultiplier => ConditionalDamageMultiplier;
@@ -294,27 +295,5 @@ namespace RogueTPS.Player
         private float BaseRange => _stats != null && _stats.Base != null ? _stats.Base.Range : range;
         private float BaseSpread => _stats != null && _stats.Base != null ? _stats.Base.SpreadDegrees : spreadDegrees;
         private float BaseKnockback => _stats != null && _stats.Base != null ? _stats.Base.KnockbackImpulse : knockbackImpulse;
-
-        private void ApplyIntrinsic()
-        {
-            if (_stats != null) _stats.SetIntrinsic(critChance, multishot, lifeOnKill);
-        }
-
-        /// <summary>改写当前基础数值表里的一项或几项（保留武器名、类别和稀有度）。</summary>
-        private void OverrideBase(float? damageValue, float? fireRateValue, float? rangeValue, float? spreadValue, float? knockbackValue)
-        {
-            if (_stats == null) return;
-            WeaponDefinition b = _stats.Base;
-            _stats.ApplyBase(new WeaponDefinition(
-                b != null ? b.Name : FallbackWeaponName,
-                b != null ? b.Title : FallbackWeaponTitle,
-                damageValue ?? BaseDamage,
-                fireRateValue ?? BaseFireRate,
-                rangeValue ?? BaseRange,
-                spreadValue ?? BaseSpread,
-                knockbackValue ?? BaseKnockback,
-                b != null ? b.Rarity : UpgradeRarity.Common,
-                b != null ? b.WeaponType : WeaponType.Undefined));
-        }
     }
 }

@@ -7,7 +7,7 @@ namespace RogueTPS.Props
 {
     /// <summary>
     /// 爆炸桶：累计受到 damageToExplode 伤害后爆炸，对 explosionRadius 内的敌人各扣一次 explosionDamage，然后销毁自己。
-    /// 受击入口是 TakeDamage(float)：武器线命中非敌人时需要调用它（见交付说明的接口需求）。
+    /// 受击入口是 IDamageable.TakeDamage(float, Vector3)：武器命中路由和范围伤害都走它。
     /// </summary>
     public sealed class ExplosiveBarrel : MonoBehaviour, IDamageable
     {
@@ -40,12 +40,6 @@ namespace RogueTPS.Props
             SfxPlayer.PlayHit();
             if (DamageTaken >= damageToExplode) Explode();
             return amount;
-        }
-
-        /// <summary>不带命中点的受击入口（迁移期保留）：转调 TakeDamage(float, Vector3)。</summary>
-        public void TakeDamage(float amount)
-        {
-            TakeDamage(amount, transform.position);
         }
 
         /// <summary>立刻爆炸。已经爆炸过时什么也不做。</summary>
