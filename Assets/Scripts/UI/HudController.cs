@@ -13,6 +13,7 @@ namespace RogueTPS.UI
     public sealed class HudController : MonoBehaviour
     {
         private const int CardCount = 3;
+        private const int BuffSlotCount = 12;
 
         private static readonly Color PanelColor = new Color(0.1f, 0.11f, 0.13f, 0.82f);
         private static readonly Color CardColor = new Color(0.16f, 0.18f, 0.22f, 0.96f);
@@ -40,6 +41,27 @@ namespace RogueTPS.UI
         private TextMeshProUGUI _rerollText;
         private GameObject _gameOverPanel;
         private TextMeshProUGUI _gameOverDetail;
+        private TextMeshProUGUI _weaponNameText;
+        private Image _weaponBadgeImage;
+        private TextMeshProUGUI _weaponBadgeText;
+        private BuffSlotView[] _buffSlots;
+
+        /// <summary>Buff 条上的一格：底图 + 文字 + 描边。</summary>
+        private sealed class BuffSlotView
+        {
+            public readonly GameObject Root;
+            public readonly Image Background;
+            public readonly TextMeshProUGUI Label;
+            public readonly Outline Border;
+
+            public BuffSlotView(GameObject root, Image background, TextMeshProUGUI label, Outline border)
+            {
+                Root = root;
+                Background = background;
+                Label = label;
+                Border = border;
+            }
+        }
 
         private bool _built;
 
@@ -60,6 +82,7 @@ namespace RogueTPS.UI
         private void OnDestroy()
         {
             if (_game != null && _game.PlayerHealth != null) _game.PlayerHealth.Changed -= OnHealthChanged;
+            if (_game != null) _game.BuffsChanged -= OnBuffsChanged;
         }
 
         public void Bind(GameDirector game)
@@ -69,6 +92,15 @@ namespace RogueTPS.UI
             if (_game.PlayerHealth == null) return;
             _game.PlayerHealth.Changed += OnHealthChanged;
             OnHealthChanged(_game.PlayerHealth.Health, _game.PlayerHealth.MaxHealth);
+            _game.BuffsChanged += OnBuffsChanged;
+            RefreshWeaponArea();
+            RefreshBuffBar();
+        }
+
+        private void OnBuffsChanged()
+        {
+            RefreshWeaponArea();
+            RefreshBuffBar();
         }
 
         private void Update()
@@ -79,6 +111,7 @@ namespace RogueTPS.UI
             if (_game == null) return;
             _waveText.text = _game.Wave > 0 ? $"第 {_game.Wave} 波" : "准备";
             _enemiesText.text = $"剩余敌人 {_game.EnemiesRemaining}";
+            RefreshConditionalStates();
 
             if (_bannerTimer > 0f)
             {
@@ -188,11 +221,136 @@ namespace RogueTPS.UI
             Transform root = canvasGo.transform;
 
             BuildHealth(root);
+            BuildWeaponArea(root);
             BuildStatus(root);
             BuildCrosshair(root);
             BuildBanner(root);
             BuildUpgradePanel(root);
             BuildGameOverPanel(root);
+        }
+
+        /// <summary>左下角武器区：武器名 + 类别徽标 + 12 格 Buff 条。</summary>
+        private void BuildWeaponArea(Transform root)
+        {
+            _weaponNameText = CreateText(root, "", 22f, TextAlignmentOptions.Left);
+            Place(_weaponNameText.rectTransform, Vector2.zero, Vector2.zero, Vector2.zero, new Vector2(48f, 6f), new Vector2(220f, 36f));
+
+            _weaponBadgeImage = CreateImage(root, "WeaponTypeBadge", Color.gray);
+            Place(_weaponBadgeImage.rectTransform, Vector2.zero, Vector2.zero, Vector2.zero, new Vector2(276f, 10f), new Vector2(64f, 26f));
+
+            _weaponBadgeText = CreateText(_weaponBadgeImage.transform, "", 18f, TextAlignmentOptions.Center);
+            Place(_weaponBadgeText.rectTransform, Vector2.zero, Vector2.one, Center, Vector2.zero, Vector2.zero);
+            _weaponBadgeText.color = new Color(0.08f, 0.09f, 0.11f); // 徽标上用深色字
+
+            _buffSlots = new BuffSlotView[BuffSlotCount];
+            for (int i = 0; i < BuffSlotCount; i++)
+            {
+                var slotGo = new GameObject($"BuffSlot{i + 1}", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Outline));
+                slotGo.transform.SetParent(root, false);
+                Place(slotGo.GetComponent<RectTransform>(), Vector2.zero, Vector2.zero, Vector2.zero,
+                    new Vector2(360f + i * 78f, 2f), new Vector2(72f, 44f));
+
+                var background = slotGo.GetComponent<Image>();
+                background.color = PanelColor;
+                background.raycastTarget = false;
+
+                var border = slotGo.GetComponent<Outline>();
+                border.enabled = false;
+                border.effectDistance = new Vector2(2f, 2f);
+
+                TextMeshProUGUI label = CreateText(slotGo.transform, "", 14f, TextAlignmentOptions.Center);
+                Place(label.rectTransform, Vector2.zero, Vector2.one, Center, Vector2.zero, Vector2.zero);
+                label.enableAutoSizing = true;
+                label.fontSizeMin = 8f;
+                label.fontSizeMax = 16f;
+
+                slotGo.SetActive(false);
+                _buffSlots[i] = new BuffSlotView(slotGo, background, label, border);
+            }
+        }
+
+        /// <summary>刷新武器名与类别徽标。</summary>
+        private void RefreshWeaponArea()
+        {
+            if (_game == null || _weaponNameText == null) return;
+
+            WeaponDefinition weapon = _game.CurrentWeapon;
+            _weaponNameText.text = weapon != null ? weapon.Title : _game.CurrentWeaponName;
+
+            WeaponType type = _game.CurrentWeaponType;
+            _weaponBadgeText.text = WeaponTypeInfo.DisplayName(type);
+            _weaponBadgeImage.color = WeaponTypeInfo.Color(type);
+        }
+
+        /// <summary>刷新 Buff 条：最多显示前 12 张已获得的 Buff 卡。</summary>
+        private void RefreshBuffBar()
+        {
+            if (_game == null || _buffSlots == null) return;
+
+            IReadOnlyList<GameDirector.AcquiredBuff> buffs = _game.AcquiredBuffs;
+            for (int i = 0; i < _buffSlots.Length; i++)
+            {
+                BuffSlotView slot = _buffSlots[i];
+                if (i >= buffs.Count)
+                {
+                    slot.Root.SetActive(false);
+                    continue;
+                }
+
+                GameDirector.AcquiredBuff buff = buffs[i];
+                UpgradeDefinition card = buff.Card;
+                slot.Root.SetActive(true);
+
+                bool exclusive = card.Scope == UpgradeScope.Exclusive;
+                bool dormant = exclusive && !buff.IsActive;
+
+                // 通用生效：亮色底；专有生效：方形底 + 类别色描边；专有休眠：灰阶、40% 透明度、文字带"休眠"。
+                // 圆形底需要内置精灵，Tuanjie 1.11.3 下查不到 "Knob"（查找本身会打一条 Error），按 D9 退回方形底。
+                slot.Border.enabled = exclusive && !dormant;
+                if (slot.Border.enabled) slot.Border.effectColor = WeaponTypeInfo.Color(card.WeaponType);
+
+                Color background = dormant
+                    ? new Color(0.35f, 0.35f, 0.38f, 0.4f)
+                    : new Color(0.22f, 0.26f, 0.32f, 0.95f);
+                slot.Background.color = background;
+
+                string stacks = card.MaxStacks > 0 ? $"{buff.Stacks}/{card.MaxStacks}" : $"×{buff.Stacks}";
+                slot.Label.text = dormant ? $"{card.Title} 休眠" : $"{card.Title} {stacks}";
+                slot.Label.color = dormant ? new Color(0.75f, 0.75f, 0.78f, 0.4f) : TextColor;
+            }
+        }
+
+        /// <summary>条件型状态：背水一战生效时脉冲、击杀狂热显示剩余秒数。字符串变化时才写 text。</summary>
+        private void RefreshConditionalStates()
+        {
+            if (_game == null || _buffSlots == null) return;
+
+            ConditionalBuffs conditional = _game.ConditionalBuffs;
+            if (conditional == null) return;
+
+            IReadOnlyList<GameDirector.AcquiredBuff> buffs = _game.AcquiredBuffs;
+            for (int i = 0; i < _buffSlots.Length && i < buffs.Count; i++)
+            {
+                UpgradeDefinition card = buffs[i].Card;
+                BuffSlotView slot = _buffSlots[i];
+
+                if (card.Effect == UpgradeEffect.LowHealthDamage)
+                {
+                    float alpha = conditional.IsLowHealthActive
+                        ? 0.75f + 0.25f * Mathf.Sin(Time.unscaledTime * 8f)
+                        : 0.95f;
+                    Color color = slot.Background.color;
+                    slot.Background.color = new Color(color.r, color.g, color.b, alpha);
+                }
+                else if (card.Effect == UpgradeEffect.KillFrenzy)
+                {
+                    string stacks = card.MaxStacks > 0 ? $"{buffs[i].Stacks}/{card.MaxStacks}" : $"×{buffs[i].Stacks}";
+                    string text = conditional.IsKillFrenzyActive
+                        ? $"{card.Title} {conditional.KillFrenzyTimeLeft:0.0}秒"
+                        : $"{card.Title} {stacks}";
+                    if (slot.Label.text != text) slot.Label.text = text;
+                }
+            }
         }
 
         private void BuildHealth(Transform root)
