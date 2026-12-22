@@ -41,6 +41,8 @@ namespace RogueTPS.Game
         private ConditionalBuffs _conditionalBuffs;
         private List<UpgradeDefinition> _forcedOffer;
         private static readonly UpgradeDefinition[] NoOffer = new UpgradeDefinition[0];
+        private readonly Dictionary<UpgradeDefinition, int> _stacks = new Dictionary<UpgradeDefinition, int>();
+        private readonly List<UpgradeDefinition> _buffOrder = new List<UpgradeDefinition>();
 
         /// <summary>三选一全是武器卡时，最多整体重抽几次。</summary>
         private const int MaxWeaponOnlyRedraws = 3;
@@ -70,6 +72,52 @@ namespace RogueTPS.Game
 
         /// <summary>上一次发牌为"全是武器卡"整体重抽了几次（0～3）。</summary>
         public int LastOfferRedrawCount { get; private set; }
+
+        /// <summary>已获得的一张 Buff 卡及其状态。</summary>
+        public readonly struct AcquiredBuff
+        {
+            public readonly UpgradeDefinition Card;
+            public readonly int Stacks;
+            /// <summary>专有卡在当前武器类别下是否生效；通用卡恒为 true。</summary>
+            public readonly bool IsActive;
+
+            public AcquiredBuff(UpgradeDefinition card, int stacks, bool isActive)
+            {
+                Card = card;
+                Stacks = stacks;
+                IsActive = isActive;
+            }
+        }
+
+        /// <summary>本局已获得的 Buff 卡（按获得顺序，不含武器卡）。</summary>
+        public IReadOnlyList<AcquiredBuff> AcquiredBuffs
+        {
+            get
+            {
+                var list = new List<AcquiredBuff>(_buffOrder.Count);
+                for (int i = 0; i < _buffOrder.Count; i++)
+                {
+                    UpgradeDefinition card = _buffOrder[i];
+                    list.Add(new AcquiredBuff(card, GetStacks(card), card.AppliesTo(CurrentWeaponType)));
+                }
+                return list;
+            }
+        }
+
+        /// <summary>某张卡已经叠了几层；没拿过返回 0。</summary>
+        public int GetStacks(UpgradeDefinition card)
+        {
+            if (card == null) return 0;
+            return _stacks.TryGetValue(card, out int stacks) ? stacks : 0;
+        }
+
+        /// <summary>Buff 获得、层数变化，或换枪（影响专有卡的休眠状态）时触发。</summary>
+        public event Action BuffsChanged;
+
+        private void OnWeaponSwapped()
+        {
+            BuffsChanged?.Invoke();
+        }
 
         /// <summary>当前三选一的候选（只读）；没在发牌时是空列表，不会是 null。</summary>
         public IReadOnlyList<UpgradeDefinition> CurrentOffer => _offer != null ? _offer : NoOffer;
@@ -152,7 +200,22 @@ namespace RogueTPS.Game
             if (CurrentPhase != Phase.Upgrade || _offer == null) return;
             if (index < 0 || index >= _offer.Length) return;
 
-            ApplyUpgrade(_offer[index]);
+            UpgradeDefinition chosen = _offer[index];
+            ApplyUpgrade(chosen);
+
+            // 层数字典只记非武器卡（武器卡靠"当前武器卡不出"排除，没有叠满的概念）。
+            // 武器卡的 BuffsChanged 由换枪事件发出，这里不重复触发。
+            if (!chosen.IsWeapon)
+            {
+                if (_stacks.TryGetValue(chosen, out int stacks)) _stacks[chosen] = stacks + 1;
+                else
+                {
+                    _stacks[chosen] = 1;
+                    _buffOrder.Add(chosen);
+                }
+                BuffsChanged?.Invoke();
+            }
+
             SfxPlayer.PlayUpgrade();
             _offer = null;
             Time.timeScale = 1f;
@@ -218,7 +281,7 @@ namespace RogueTPS.Game
             var filter = new OfferFilter
             {
                 CurrentWeaponType = CurrentWeaponType,
-                Stacks = null, // 步骤 9 接上真实层数
+                Stacks = _stacks,
                 Exclude = exclude,
                 BuffOnly = false,
             };
@@ -366,10 +429,11 @@ namespace RogueTPS.Game
                 return;
             }
 
+            // R3：先改导演上的武器名，再触发换枪——WeaponSwapped 的订阅者读到的已经是新枪。
+            CurrentWeaponName = weapon.Name;
             if (PlayerWeapon != null) PlayerWeapon.ApplyBase(weapon);
 
             if (_visual != null) _visual.ShowOnlyWeapon(weapon.Name);
-            CurrentWeaponName = weapon.Name;
         }
 
         private void SpawnPlayer()
@@ -397,6 +461,7 @@ namespace RogueTPS.Game
                 WeaponDefinition startWeapon = WeaponCatalog.Find(CurrentWeaponName);
                 if (startWeapon != null) PlayerWeapon.ApplyBase(startWeapon, notifySwap: false);
                 PlayerWeapon.BindConditional(_conditionalBuffs);
+                PlayerWeapon.WeaponSwapped += OnWeaponSwapped;
             }
 
             if (cameraRig != null)
