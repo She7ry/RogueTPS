@@ -149,12 +149,13 @@ namespace RogueTPS.Waves
 
         /// <summary>
         /// 把一只不是刷怪器生成的敌人登记进本波（外部系统生成的敌人、Boss 召唤物等）。
-        /// 已经在册时返回 false，不重复登记；登记后计入 Alive 和 HUD 剩余数，死亡后自动销账。
+        /// 已经在册或已经死亡时返回 false，不重复登记；登记后计入 Alive 和 HUD 剩余数，死亡后自动销账。
         /// 类型优先取已经初始化过的 EnemyTag，没有（或预制体上没初始化过）时用 fallbackKind。
         /// </summary>
         public bool Register(EnemyHealth enemy, EnemyKind fallbackKind = EnemyKind.Swarm)
         {
             if (enemy == null) return false;
+            if (enemy.IsDead) return false; // 冲刺 0 质量门应修项：已死亡的敌人不登记，避免计数虚高
             for (int i = 0; i < _alive.Count; i++)
             {
                 if (_alive[i].Health == enemy) return false;
