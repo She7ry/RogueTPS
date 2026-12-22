@@ -1,5 +1,5 @@
+using RogueTPS.Combat;
 using RogueTPS.Fx;
-using RogueTPS.Game;
 using UnityEngine;
 
 namespace RogueTPS.Enemies
@@ -48,7 +48,7 @@ namespace RogueTPS.Enemies
                     _flashTimer = Mathf.Max(0.02f, fuseFlashInterval);
                     if (Visual != null) Visual.PlayFlash();
                 }
-                if (_fuseTimer <= 0f) Explode(target);
+                if (_fuseTimer <= 0f) Explode();
                 return Vector3.zero; // 引信期间站定，给玩家留逃跑窗口
             }
 
@@ -63,7 +63,7 @@ namespace RogueTPS.Enemies
             return Motor != null ? Motor.GetChaseVelocity(direction) : Vector3.zero;
         }
 
-        private void Explode(Transform target)
+        private void Explode()
         {
             _exploded = true;
 
@@ -71,13 +71,9 @@ namespace RogueTPS.Enemies
             ImpactFlash.Spawn(transform.position + Vector3.up * 1f, explosionFlashSize);
             ImpactFlash.Spawn(transform.position + Vector3.up * 0.3f, explosionRadius);
 
-            GameDirector game = GameDirector.Instance;
-            if (game != null && game.PlayerHealth != null && target != null && !game.PlayerHealth.IsDead)
-            {
-                Vector3 to = target.position - transform.position;
-                to.y = 0f;
-                if (to.magnitude <= explosionRadius) game.PlayerHealth.TakeDamage(explosionDamage);
-            }
+            // 只伤玩家、不伤其它敌人；按水平距离判定（和原来一样），玩家已死时不会命中。
+            AreaDamage.Apply(transform.position, explosionRadius, explosionDamage, DamageTarget.Player,
+                exclude: Health, horizontalOnly: true);
 
             // 走和被打死一样的死亡流程（Died 事件、3 秒后销毁）。
             if (Health != null) Health.Kill();
