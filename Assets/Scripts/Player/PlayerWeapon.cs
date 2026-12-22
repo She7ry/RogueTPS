@@ -70,8 +70,21 @@ namespace RogueTPS.Player
         /// <summary>实际暴击率。</summary>
         public float EffectiveCritChance => Stats.CritChance;
 
-        /// <summary>实际每次开火的弹丸数。</summary>
+        /// <summary>实际每次开火的多重射击层数口径（固有 1 + 层数）。</summary>
         public int EffectiveMultishot => Stats.Multishot;
+
+        /// <summary>实际每次开火的弹丸数 = 基础弹丸 + 层数 × 每层弹丸数，按 PelletCap 封顶（0 = 不设上限），最小 1。</summary>
+        public int EffectivePelletCount
+        {
+            get
+            {
+                WeaponDefinition b = Stats.Base;
+                if (b == null) return 1;
+                int count = b.PelletCount + Stats.MultishotStacks * b.MultishotPelletsPerStack;
+                if (b.PelletCap > 0) count = Mathf.Min(count, b.PelletCap);
+                return Mathf.Max(1, count);
+            }
+        }
 
         /// <summary>实际击杀回血。</summary>
         public float EffectiveLifeOnKill => Stats.LifeOnKill;

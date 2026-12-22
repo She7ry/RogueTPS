@@ -94,8 +94,11 @@ namespace RogueTPS.Upgrades
         /// <summary>暴击率（0~1）。</summary>
         public float CritChance => Mathf.Clamp01(_intrinsicCritChance + General.CritChanceAdd + ExclusiveCritChanceAdd);
 
-        /// <summary>每次开火的弹丸数（≥ 1）。</summary>
+        /// <summary>每次开火的弹丸数（≥ 1）。这是"层数口径"：固有 1 + 层数；换算成实际弹丸数见 PlayerWeapon.EffectivePelletCount。</summary>
         public int Multishot => Mathf.Max(1, _intrinsicMultishot + General.MultishotAdd + ExclusiveMultishotAdd);
+
+        /// <summary>多重射击的层数（通用 + 专有[当前类别]），不小于 0。</summary>
+        public int MultishotStacks => Mathf.Max(0, General.MultishotAdd + ExclusiveMultishotAdd);
 
         /// <summary>击杀回血（≥ 0）。</summary>
         public float LifeOnKill => Mathf.Max(0f, _intrinsicLifeOnKill + General.LifeOnKillAdd + ExclusiveLifeOnKillAdd);
