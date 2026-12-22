@@ -90,6 +90,11 @@ namespace RogueTPS.Upgrades
         public static UpgradeDefinition Exclusive(string title, string description, UpgradeEffect effect, float value,
             UpgradeRarity rarity, WeaponType weaponType, int maxStacks = 0)
         {
+            if (weaponType == WeaponType.Undefined)
+            {
+                throw new System.ArgumentException("专有卡必须绑定一种武器类别（WeaponType.Undefined 不合法）。", nameof(weaponType));
+            }
+
             return new UpgradeDefinition(title, description, effect, value, rarity, null,
                 UpgradeScope.Exclusive, weaponType, maxStacks);
         }
@@ -129,10 +134,13 @@ namespace RogueTPS.Upgrades
             return null;
         }
 
+        /// <summary>同一稀有度内专有卡的抽取权重倍数（R4）。</summary>
+        public const float ExclusiveWeightMultiplier = 2f;
+
         /// <summary>按稀有度权重抽 count 张，不放回。</summary>
         public static List<UpgradeDefinition> PickRandom(int count)
         {
-            return PickRandom(count, null);
+            return PickRandom(count, null, null);
         }
 
         /// <summary>
@@ -141,11 +149,23 @@ namespace RogueTPS.Upgrades
         /// </summary>
         public static List<UpgradeDefinition> PickRandom(int count, IReadOnlyList<UpgradeDefinition> exclude)
         {
+            var filter = new OfferFilter { Exclude = exclude };
+            return PickRandom(count, filter, null);
+        }
+
+        /// <summary>
+        /// 按稀有度权重抽 count 张，不放回；filter 负责过滤（排除、类别、叠满、只要 Buff），
+        /// source 为空时用正式卡池。池子里凑不够时返回的数量会少于 count。
+        /// </summary>
+        public static List<UpgradeDefinition> PickRandom(int count, OfferFilter filter, IReadOnlyList<UpgradeDefinition> source)
+        {
+            IReadOnlyList<UpgradeDefinition> candidates = source ?? All;
+
             var pool = new List<UpgradeDefinition>();
-            for (int i = 0; i < All.Count; i++)
+            for (int i = 0; i < candidates.Count; i++)
             {
-                UpgradeDefinition candidate = All[i];
-                if (IsExcluded(candidate, exclude)) continue;
+                UpgradeDefinition candidate = candidates[i];
+                if (filter != null && !filter.Allows(candidate)) continue;
                 if (GetWeight(candidate.Rarity) <= 0f) continue;
                 pool.Add(candidate);
             }
@@ -158,16 +178,6 @@ namespace RogueTPS.Upgrades
                 pool.RemoveAt(index);
             }
             return result;
-        }
-
-        private static bool IsExcluded(UpgradeDefinition candidate, IReadOnlyList<UpgradeDefinition> exclude)
-        {
-            if (exclude == null) return false;
-            for (int i = 0; i < exclude.Count; i++)
-            {
-                if (ReferenceEquals(exclude[i], candidate)) return true;
-            }
-            return false;
         }
 
         /// <summary>先按稀有度权重选稀有度，再在这个稀有度剩下的候选里等概率选一张。</summary>
@@ -201,14 +211,15 @@ namespace RogueTPS.Upgrades
                 if (roll < 0f) break;
             }
 
-            // 同稀有度里等概率抽：每看到一张同稀有度的候选，都以 1/已看到数量 的概率换成它。
-            int seen = 0;
+            // 同稀有度内加权蓄水池（R4）：通用 1、专有 ×2；权重全为 1 时退化为原来的等概率。
+            float weightTotal = 0f;
             int pick = -1;
             for (int i = 0; i < pool.Count; i++)
             {
                 if (pool[i].Rarity != chosen) continue;
-                seen++;
-                if (Random.Range(0, seen) == 0) pick = i;
+                float w = pool[i].Scope == UpgradeScope.Exclusive ? ExclusiveWeightMultiplier : 1f;
+                weightTotal += w;
+                if (Random.value * weightTotal < w) pick = i;
             }
             return pick >= 0 ? pick : Random.Range(0, pool.Count);
         }

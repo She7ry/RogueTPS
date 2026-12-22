@@ -42,6 +42,9 @@ namespace RogueTPS.Game
         private List<UpgradeDefinition> _forcedOffer;
         private static readonly UpgradeDefinition[] NoOffer = new UpgradeDefinition[0];
 
+        /// <summary>三选一全是武器卡时，最多整体重抽几次。</summary>
+        private const int MaxWeaponOnlyRedraws = 3;
+
         public static GameDirector Instance { get; private set; }
 
         public ArenaBuilder Arena => arena;
@@ -64,6 +67,9 @@ namespace RogueTPS.Game
 
         /// <summary>本局还能重掷几次。</summary>
         public int RerollsRemaining { get; private set; }
+
+        /// <summary>上一次发牌为"全是武器卡"整体重抽了几次（0～3）。</summary>
+        public int LastOfferRedrawCount { get; private set; }
 
         /// <summary>当前三选一的候选（只读）；没在发牌时是空列表，不会是 null。</summary>
         public IReadOnlyList<UpgradeDefinition> CurrentOffer => _offer != null ? _offer : NoOffer;
@@ -168,14 +174,23 @@ namespace RogueTPS.Game
 
         private void OfferUpgrades()
         {
-            _offer = NextOffer();
+            UpgradeDefinition[] offer = NextOffer();
+            if (offer.Length == 0)
+            {
+                // R5：候选池被过滤空了，跳过本次发牌直接进入下一波，绝不停在 timeScale = 0 的选卡界面。
+                CurrentPhase = Phase.Intro;
+                _phaseTimer = 1.5f;
+                return;
+            }
+
+            _offer = offer;
             Time.timeScale = 0f;
             GameInput.GameplayEnabled = false;
             SetCursorLocked(false);
             if (hud != null) hud.ShowUpgrades(_offer);
         }
 
-        /// <summary>发牌：优先用测试强制指定的候选，否则按稀有度权重抽 3 张（当前已经拿着的枪不出）。</summary>
+        /// <summary>发牌：优先用测试强制指定的候选，否则走 DrawOffer（过滤 + 保底 + 空池兜底）。</summary>
         private UpgradeDefinition[] NextOffer()
         {
             if (_forcedOffer != null && _forcedOffer.Count > 0)
@@ -185,10 +200,74 @@ namespace RogueTPS.Game
                 return forced;
             }
 
+            return DrawOffer(null, null);
+        }
+
+        /// <summary>
+        /// 发牌：按当前武器类别、已选层数过滤候选后抽 3 张；全是武器卡时最多整体重抽 3 次，
+        /// 仍全是武器卡则把最后一张换成按权重抽出的 Buff 卡。候选池被过滤空时逐级放宽（先放叠满、再放类别），
+        /// 仍为空则返回空数组，由调用方跳过本次发牌（R5）。
+        /// </summary>
+        private UpgradeDefinition[] DrawOffer(IReadOnlyList<UpgradeDefinition> source, IReadOnlyList<UpgradeDefinition> previous)
+        {
             var exclude = new List<UpgradeDefinition>();
+            if (previous != null) exclude.AddRange(previous);
             UpgradeDefinition currentCard = UpgradeCatalog.FindWeaponCard(CurrentWeaponName);
-            if (currentCard != null) exclude.Add(currentCard);
-            return UpgradeCatalog.PickRandom(3, exclude).ToArray();
+            if (currentCard != null && !exclude.Contains(currentCard)) exclude.Add(currentCard);
+
+            var filter = new OfferFilter
+            {
+                CurrentWeaponType = CurrentWeaponType,
+                Stacks = null, // 步骤 9 接上真实层数
+                Exclude = exclude,
+                BuffOnly = false,
+            };
+
+            List<UpgradeDefinition> offer;
+            int draws = 0;
+            do
+            {
+                offer = UpgradeCatalog.PickRandom(3, filter, source);
+                draws++;
+            }
+            while (IsAllWeapons(offer) && draws <= 1 + MaxWeaponOnlyRedraws);
+            LastOfferRedrawCount = draws - 1;
+
+            if (offer.Count == 0)
+            {
+                filter.IgnoreStacks = true;
+                offer = UpgradeCatalog.PickRandom(3, filter, source);
+            }
+            if (offer.Count == 0)
+            {
+                filter.IgnoreScope = true;
+                offer = UpgradeCatalog.PickRandom(3, filter, source);
+            }
+            if (offer.Count == 0) return new UpgradeDefinition[0];
+
+            if (IsAllWeapons(offer))
+            {
+                filter.BuffOnly = true;
+                List<UpgradeDefinition> buff = UpgradeCatalog.PickRandom(1, filter, source);
+                if (buff.Count > 0) offer[offer.Count - 1] = buff[0];
+            }
+            return offer.ToArray();
+        }
+
+        private static bool IsAllWeapons(List<UpgradeDefinition> offer)
+        {
+            if (offer == null || offer.Count == 0) return false;
+            for (int i = 0; i < offer.Count; i++)
+            {
+                if (!offer[i].IsWeapon) return false;
+            }
+            return true;
+        }
+
+        /// <summary>自动化测试用：按当前状态抽一批候选，只观测，不改阶段和当前候选。</summary>
+        public UpgradeDefinition[] DrawOfferForTest(IReadOnlyList<UpgradeDefinition> source, IReadOnlyList<UpgradeDefinition> previous = null)
+        {
+            return DrawOffer(source, previous);
         }
 
         /// <summary>
@@ -201,14 +280,11 @@ namespace RogueTPS.Game
             if (RerollsRemaining <= 0) return false;
             if (CurrentPhase != Phase.Upgrade || _offer == null) return false;
 
-            var exclude = new List<UpgradeDefinition>(_offer);
-            UpgradeDefinition currentCard = UpgradeCatalog.FindWeaponCard(CurrentWeaponName);
-            if (currentCard != null && !exclude.Contains(currentCard)) exclude.Add(currentCard);
+            // 重掷走同一套过滤；上一批候选进 Exclude。
+            UpgradeDefinition[] next = DrawOffer(null, _offer);
+            if (next.Length == 0) return false;
 
-            List<UpgradeDefinition> next = UpgradeCatalog.PickRandom(3, exclude);
-            if (next.Count == 0) return false;
-
-            _offer = next.ToArray();
+            _offer = next;
             RerollsRemaining--;
             if (hud != null) hud.ShowUpgrades(_offer);
             return true;
