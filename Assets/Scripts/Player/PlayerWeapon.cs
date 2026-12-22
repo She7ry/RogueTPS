@@ -1,9 +1,9 @@
 using RogueTPS.Audio;
 using RogueTPS.Characters;
+using RogueTPS.Combat;
 using RogueTPS.Enemies;
 using RogueTPS.Fx;
 using RogueTPS.Inputs;
-using RogueTPS.Props;
 using UnityEngine;
 
 namespace RogueTPS.Player
@@ -60,6 +60,18 @@ namespace RogueTPS.Player
         /// <summary>玩家武器打死敌人时触发（其它来源的击杀不触发）。</summary>
         public event System.Action EnemyKilled;
 
+        /// <summary>每次扣扳机触发一次（多弹丸时也只触发一次）。冲刺 2 的机制卡可以订阅它。</summary>
+        public event System.Action ShotFired;
+
+        /// <summary>每次真的打中一个 IDamageable 时触发：参数是目标、本次伤害、是否暴击。打墙、打血包不触发。</summary>
+        public event System.Action<IDamageable, float, bool> ShotHit;
+
+        /// <summary>
+        /// 按目标给伤害倍率的钩子（冲刺 2 的「持续压制」用）：返回 1 = 不改。
+        /// 为 null 或目标不是敌人时按 1 处理。
+        /// </summary>
+        public System.Func<EnemyHealth, float> PerTargetDamageMultiplier;
+
         private void Awake()
         {
             _health = GetComponent<PlayerHealth>();
@@ -101,6 +113,8 @@ namespace RogueTPS.Player
             if (baseDir.sqrMagnitude < 0.01f) baseDir = transform.forward;
             baseDir.Normalize();
 
+            ShotFired?.Invoke();
+
             for (int i = 0; i < multishot; i++)
             {
                 Vector3 dir = baseDir;
@@ -112,26 +126,35 @@ namespace RogueTPS.Player
                 if (Physics.Raycast(muzzle, dir, out RaycastHit hit, range, hitMask, QueryTriggerInteraction.Ignore))
                 {
                     end = hit.point;
-                    var enemy = hit.collider.GetComponentInParent<EnemyHealth>();
-                    if (enemy != null)
+
+                    // 命中路由只认接口：敌人、爆炸桶都走这一条；墙和血包没有 IDamageable，不结算伤害。
+                    IDamageable target = hit.collider.GetComponentInParent<IDamageable>();
+                    if (target != null && !target.IsDead)
                     {
-                        bool crit = Random.value < critChance;
-                        float shotDamage = EffectiveDamage;
+                        bool isEnemy = target is EnemyHealth;
+                        float perTarget = isEnemy && PerTargetDamageMultiplier != null
+                            ? PerTargetDamageMultiplier((EnemyHealth)target)
+                            : 1f;
+                        bool crit = isEnemy && Random.value < critChance;
+                        float shotDamage = EffectiveDamage * perTarget;
                         float dealt = crit ? shotDamage * critMultiplier : shotDamage;
-                        enemy.TakeDamage(dealt, hit.point);
-                        DamageText.Spawn(hit.point + Vector3.up * 0.35f, dealt, crit);
+                        target.TakeDamage(dealt, hit.point);
+                        bool killed = target.IsDead;
+                        ShotHit?.Invoke(target, dealt, crit);
 
-                        var enemyController = hit.collider.GetComponentInParent<EnemyController>();
-                        if (enemyController != null) enemyController.ApplyKnockback(dir * knockbackImpulse);
+                        if (isEnemy)
+                        {
+                            DamageText.Spawn(hit.point + Vector3.up * 0.35f, dealt, crit);
 
-                        if (enemy.IsDead && lifeOnKill > 0f && _health != null) _health.Heal(lifeOnKill);
-                        if (enemy.IsDead) EnemyKilled?.Invoke();
-                    }
-                    else
-                    {
-                        // 道具线的跨线接口：这一发打中的不是敌人时，把伤害交给爆炸桶。
-                        var barrel = hit.collider.GetComponentInParent<ExplosiveBarrel>();
-                        if (barrel != null) barrel.TakeDamage(EffectiveDamage);
+                            var enemyController = hit.collider.GetComponentInParent<EnemyController>();
+                            if (enemyController != null) enemyController.ApplyKnockback(dir * knockbackImpulse);
+
+                            if (killed)
+                            {
+                                if (lifeOnKill > 0f && _health != null) _health.Heal(lifeOnKill);
+                                EnemyKilled?.Invoke();
+                            }
+                        }
                     }
                     ImpactFlash.Spawn(hit.point - dir * 0.05f, 0.12f);
                 }
