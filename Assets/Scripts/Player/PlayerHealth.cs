@@ -64,5 +64,13 @@ namespace RogueTPS.Player
             Health = healFull ? maxHealth : Mathf.Min(maxHealth, Health + amount);
             Changed?.Invoke(Health, maxHealth);
         }
+
+        /// <summary>换图恢复用：直接设定生命上限和当前生命，不触发死亡事件。</summary>
+        public void Restore(float max, float current)
+        {
+            maxHealth = Mathf.Max(1f, max);
+            Health = Mathf.Clamp(current, 0f, maxHealth);
+            Changed?.Invoke(Health, maxHealth);
+        }
     }
 }

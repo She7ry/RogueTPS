@@ -72,6 +72,25 @@ namespace RogueTPS.Upgrades
             return _exclusive.ContainsKey(type);
         }
 
+        /// <summary>
+        /// 用快照整体替换通用层和专有层（换图恢复用）：先清空再按快照重建，
+        /// 最后按当前武器类别重新解析专有槽缓存。
+        /// </summary>
+        public void ImportSnapshot(WeaponModifiers general, IReadOnlyDictionary<WeaponType, WeaponModifiers> exclusive)
+        {
+            General.Clear();
+            if (general != null) General.Add(general);
+
+            _exclusive.Clear();
+            _exclusiveCurrent = null;
+            if (exclusive != null)
+            {
+                foreach (var pair in exclusive) AddExclusive(pair.Key, pair.Value);
+            }
+
+            _exclusiveCurrent = _exclusive.TryGetValue(CurrentType, out WeaponModifiers slot) ? slot : null;
+        }
+
         // —— 比例型：基础值 × (1 + 通用) × (1 + 专有[当前类别])，再钳制 ——
 
         /// <summary>单发伤害（≥ 0）。</summary>

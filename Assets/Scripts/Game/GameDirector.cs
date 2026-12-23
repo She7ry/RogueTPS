@@ -170,10 +170,15 @@ namespace RogueTPS.Game
             if (hud == null) hud = GetComponent<HudController>();
             if (cameraRig == null) cameraRig = FindObjectOfType<TpsCameraRig>();
 
+            // 场景重载后读回本局状态：没有就是新一局，从地图 1 开始。
+            RunState run = RunState.Instance;
+            MapIndex = run != null ? Mathf.Max(0, run.MapIndex) : 0;
+
             CurrentMap = ResolveMap(MapIndex);
             if (arena != null) arena.Build();
             if (spawner != null) spawner.SetMap(CurrentMap);
             SpawnPlayer(CurrentMap != null ? CurrentMap.playerSpawn : new Vector3(0f, 0.1f, 0f));
+            if (run != null) RestoreFrom(run);
             if (hud != null) hud.Bind(this);
         }
 
@@ -524,6 +529,81 @@ namespace RogueTPS.Game
             GameInput.GameplayEnabled = false;
             SetCursorLocked(false);
             if (hud != null) hud.ShowGameOver(Wave);
+        }
+
+        /// <summary>把本局状态写进 RunState（进入口、切图前调用）。</summary>
+        public void CaptureTo(RunState state)
+        {
+            if (state == null) return;
+
+            state.MapIndex = MapIndex;
+            state.WeaponName = CurrentWeaponName;
+
+            if (PlayerWeapon != null) PlayerWeapon.ExportModifiers(out state.General, out state.Exclusive);
+
+            state.BuffOrder = new List<UpgradeDefinition>(_buffOrder);
+            state.Stacks = new Dictionary<UpgradeDefinition, int>(_stacks);
+
+            if (PlayerHealth != null)
+            {
+                state.MaxHealth = PlayerHealth.MaxHealth;
+                state.Health = PlayerHealth.Health;
+            }
+            if (PlayerController != null) state.MoveSpeed = PlayerController.MoveSpeed;
+
+            state.Rerolls = RerollsRemaining;
+
+            if (_conditionalBuffs != null)
+            {
+                state.LowHealthDamageBonus = _conditionalBuffs.LowHealthDamageBonus;
+                state.KillFrenzyBonus = _conditionalBuffs.KillFrenzyBonus;
+            }
+        }
+
+        /// <summary>
+        /// 按 RunState 恢复本局状态（场景重载后调用）。顺序：武器修正 → 武器 → 血量 → 移速 → 重掷 → 条件加成。
+        /// 进图时按地图的 healOnEnter 回复生命上限的一部分（向下取整，最少 10，封顶上限）。
+        /// </summary>
+        public void RestoreFrom(RunState state)
+        {
+            if (state == null) return;
+
+            _buffOrder.Clear();
+            _stacks.Clear();
+            if (state.BuffOrder != null) _buffOrder.AddRange(state.BuffOrder);
+            if (state.Stacks != null)
+            {
+                foreach (var pair in state.Stacks) _stacks[pair.Key] = pair.Value;
+            }
+
+            if (PlayerWeapon != null) PlayerWeapon.ImportModifiers(state.General, state.Exclusive);
+
+            WeaponDefinition weapon = WeaponCatalog.Find(state.WeaponName);
+            if (weapon != null) ApplyWeapon(weapon);
+            else if (!string.IsNullOrEmpty(state.WeaponName)) CurrentWeaponName = state.WeaponName;
+
+            if (PlayerHealth != null)
+            {
+                PlayerHealth.Restore(state.MaxHealth, state.Health);
+
+                float fraction = CurrentMap != null ? CurrentMap.healOnEnter : 0f;
+                if (fraction > 0f)
+                {
+                    float heal = Mathf.Max(10f, Mathf.Floor(PlayerHealth.MaxHealth * fraction));
+                    PlayerHealth.Heal(heal);
+                }
+            }
+
+            if (PlayerController != null && state.MoveSpeed > 0f) PlayerController.MoveSpeed = state.MoveSpeed;
+            RerollsRemaining = Mathf.Max(0, state.Rerolls);
+
+            if (_conditionalBuffs != null)
+            {
+                _conditionalBuffs.SetBonuses(state.LowHealthDamageBonus, state.KillFrenzyBonus);
+                _conditionalBuffs.ResetTransient();
+            }
+
+            BuffsChanged?.Invoke();
         }
 
         private void Restart()

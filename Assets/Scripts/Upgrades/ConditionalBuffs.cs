@@ -85,6 +85,21 @@ namespace RogueTPS.Upgrades
             Apply();
         }
 
+        /// <summary>换图恢复用：直接设定两个加成值（它们是从卡叠出来的派生值）。</summary>
+        public void SetBonuses(float lowHealthDamage, float killFrenzy)
+        {
+            LowHealthDamageBonus = Mathf.Max(0f, lowHealthDamage);
+            KillFrenzyBonus = Mathf.Max(0f, killFrenzy);
+            Apply();
+        }
+
+        /// <summary>清掉瞬态状态：击杀狂热的剩余计时归零（换图时用）。</summary>
+        public void ResetTransient()
+        {
+            _frenzyTimer = 0f;
+            Apply();
+        }
+
         /// <summary>玩家武器击杀敌人时由 PlayerWeapon 触发；每次击杀都把计时拉满。</summary>
         private void OnEnemyKilled()
         {

@@ -160,6 +160,29 @@ namespace RogueTPS.Player
             return Stats.HasExclusive(type);
         }
 
+        /// <summary>
+        /// 导出当前武器的修正快照（换图用）：通用层一份副本，专有层按类别各一份副本。
+        /// </summary>
+        public void ExportModifiers(out WeaponModifiers general, out Dictionary<WeaponType, WeaponModifiers> exclusive)
+        {
+            general = new WeaponModifiers();
+            general.Add(Stats.General);
+
+            exclusive = new Dictionary<WeaponType, WeaponModifiers>();
+            foreach (var pair in Stats.Exclusive)
+            {
+                var copy = new WeaponModifiers();
+                copy.Add(pair.Value);
+                exclusive[pair.Key] = copy;
+            }
+        }
+
+        /// <summary>导入修正快照（换图用）：整体替换通用层和专有层。</summary>
+        public void ImportModifiers(WeaponModifiers general, Dictionary<WeaponType, WeaponModifiers> exclusive)
+        {
+            Stats.ImportSnapshot(general, exclusive);
+        }
+
         /// <summary>绑定条件型增益的运行时；条件倍率由 PlayerWeapon 在读取时拉取。</summary>
         public void BindConditional(ConditionalBuffs source)
         {
