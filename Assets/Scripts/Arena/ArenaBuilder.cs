@@ -48,6 +48,9 @@ namespace RogueTPS.Arena
         [SerializeField] private Light sun;
 
         private readonly List<Bounds> _occupied = new List<Bounds>();
+
+        /// <summary>登记过的保留区（入口周围等）：每次生成场地时先占位，散落物会避开。</summary>
+        private readonly List<Bounds> _reserved = new List<Bounds>();
         private Transform _root;
         private Light _resolvedSun;
 
@@ -111,6 +114,9 @@ namespace RogueTPS.Arena
         {
             _root = new GameObject("Arena").transform;
             _root.SetParent(transform, false);
+
+            // 保留区先占位：入口周围 5 m 之类的地方不放任何东西。
+            _occupied.AddRange(_reserved);
 
             BuildGround();
             BuildBoundary();
@@ -234,6 +240,24 @@ namespace RogueTPS.Arena
                 break;
             }
             return _resolvedSun;
+        }
+
+        /// <summary>
+        /// 登记一块保留区：之后生成的地标 / 岩体 / 掩体 / 植被都不会摆进来（入口周围留空用）。
+        /// 同一位置重复登记只保留一份；保留区跨多次生成一直有效。
+        /// </summary>
+        public void ReserveArea(Vector3 center, float radius)
+        {
+            var bounds = new Bounds(new Vector3(center.x, 0f, center.z), new Vector3(radius * 2f, 6f, radius * 2f));
+            for (int i = 0; i < _reserved.Count; i++)
+            {
+                if (Vector3.Distance(_reserved[i].center, bounds.center) < 0.1f)
+                {
+                    _reserved[i] = bounds;
+                    return;
+                }
+            }
+            _reserved.Add(bounds);
         }
 
         /// <summary>
@@ -446,6 +470,9 @@ namespace RogueTPS.Arena
             }
 
             go.transform.position = target;
+            // 半埋道具：带地面锚点的预制体把锚点层对齐到地面，低于锚点的部分留在地下。
+            var anchor = go.GetComponent<ArenaPropGroundAnchor>();
+            if (anchor != null) go.transform.position = new Vector3(target.x, -anchor.groundLevel, target.z);
             go.name = prefab.name;
             _occupied.Add(candidate);
             SpawnedCount++;

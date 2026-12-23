@@ -187,7 +187,12 @@ namespace RogueTPS.Game
             MapIndex = run != null ? Mathf.Max(0, run.MapIndex) : 0;
 
             CurrentMap = ResolveMap(MapIndex);
-            if (arena != null) arena.Build(CurrentMap != null ? CurrentMap.theme : null);
+            if (arena != null)
+            {
+                // 入口周围 5 m 登记成保留区，掩体和树不会压在入口上。
+                if (CurrentMap != null) arena.ReserveArea(CurrentMap.exitPosition, 5f);
+                arena.Build(CurrentMap != null ? CurrentMap.theme : null);
+            }
             if (spawner != null) spawner.SetMap(CurrentMap);
             SpawnPlayer(CurrentMap != null ? CurrentMap.playerSpawn : new Vector3(0f, 0.1f, 0f));
             if (run != null) RestoreFrom(run);
