@@ -366,6 +366,12 @@ namespace RogueTPS.Waves
             {
                 var dropper = go.GetComponent<HealthPickupDropper>();
                 if (dropper != null) dropper.ForceAlwaysDrop();
+
+                // 地图开关：只有配了半血召唤的地图才挂 BossSummonOnce（地图 1 不挂）。
+                if (_map != null && _map.bossSummonOnHalfHealth && go.GetComponent<BossSummonOnce>() == null)
+                {
+                    go.AddComponent<BossSummonOnce>();
+                }
             }
 
             return true;

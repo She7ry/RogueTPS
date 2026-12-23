@@ -102,11 +102,14 @@ namespace RogueTPS.Characters
         /// 受击白闪：只在渲染器上挂 MaterialPropertyBlock 临时改 _BaseColor，
         /// 不碰共享材质（角色材质是 FBX 内嵌资产），也不新建材质。
         /// </summary>
-        public void PlayFlash()
+        public void PlayFlash() => PlayFlash(flashDuration);
+
+        /// <summary>指定时长的白闪（Boss 半血咆哮用 0.3 秒）。</summary>
+        public void PlayFlash(float duration)
         {
             if (_renderers == null || _block == null) return;
 
-            _flashTimer = flashDuration;
+            _flashTimer = Mathf.Max(0.01f, duration);
             if (_flashing) return;
 
             _flashing = true;
