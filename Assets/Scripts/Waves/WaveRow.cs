@@ -27,5 +27,30 @@ namespace RogueTPS.Waves
                 default: return 0;
             }
         }
+
+        /// <summary>复制这一行，只把波次号改成 wave（无尽行用）。</summary>
+        public WaveRow Clone(int wave)
+        {
+            return new WaveRow
+            {
+                wave = wave,
+                swarm = swarm,
+                heavy = heavy,
+                ranged = ranged,
+                bomber = bomber
+            };
+        }
+
+        /// <summary>给某一类敌人再加 extra 只（无尽行用）。Boss 不在行里，加了也没用。</summary>
+        public void AddCount(EnemyKind kind, int extra)
+        {
+            switch (kind)
+            {
+                case EnemyKind.Swarm: swarm += extra; break;
+                case EnemyKind.Heavy: heavy += extra; break;
+                case EnemyKind.Ranged: ranged += extra; break;
+                case EnemyKind.Bomber: bomber += extra; break;
+            }
+        }
     }
 }

@@ -28,11 +28,14 @@ namespace RogueTPS.Waves
         [Tooltip("刷怪点离玩家的最小距离。")]
         [SerializeField] private float minSpawnDistance = 10f;
 
+        /// <summary>EnemyKind 的成员个数：按类型计数的数组按它定长度，枚举加成员时不用再改这里。</summary>
+        private static readonly int KindCount = System.Enum.GetValues(typeof(EnemyKind)).Length;
+
         private readonly List<SpawnedEnemy> _alive = new List<SpawnedEnemy>();
         private readonly List<EnemyKind> _queue = new List<EnemyKind>();
         private readonly List<EnemyKind> _reinforcementQueue = new List<EnemyKind>();
-        private readonly int[] _planned = new int[5]; // 下标 = (int)EnemyKind
-        private readonly int[] _reinforcements = new int[5]; // 下标 = (int)EnemyKind
+        private readonly int[] _planned = new int[KindCount]; // 下标 = (int)EnemyKind
+        private readonly int[] _reinforcements = new int[KindCount]; // 下标 = (int)EnemyKind
         private WaveTable _table;
         private float _spawnTimer;
         private bool _running;
@@ -188,15 +191,17 @@ namespace RogueTPS.Waves
             WaveRow row = _table.GetRow(wave);
             if (row == null) row = new WaveRow { wave = wave };
 
-            // Boss 先出场，其余打乱顺序。
+            // Boss 先出场，其余打乱顺序。按枚举遍历到 Boss 之前，新增敌人类型时不用再改这里。
             for (int i = 0; i < _planned.Length; i++) _planned[i] = 0;
             if (_table.IsBossWave(wave)) _queue.Add(EnemyKind.Boss);
             var rest = new List<EnemyKind>();
-            AddToQueue(rest, EnemyKind.Swarm, row.swarm);
-            AddToQueue(rest, EnemyKind.Heavy, row.heavy);
-            AddToQueue(rest, EnemyKind.Ranged, row.ranged);
-            AddToQueue(rest, EnemyKind.Bomber, row.bomber);
-            for (int i = 0; i < rest.Count; i++) _planned[(int)rest[i]]++;
+            for (int k = 0; k < (int)EnemyKind.Boss; k++)
+            {
+                EnemyKind kind = (EnemyKind)k;
+                int count = row.GetCount(kind);
+                AddToQueue(rest, kind, count);
+                _planned[k] = count;
+            }
             for (int i = rest.Count - 1; i > 0; i--)
             {
                 int j = Random.Range(0, i + 1);

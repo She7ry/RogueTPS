@@ -76,14 +76,9 @@ namespace RogueTPS.Waves
             if (last == null || earlier.wave != last.wave) return earlier;
 
             int extra = (wave - last.wave) * Mathf.Max(0, endlessSwarmPerWave);
-            return new WaveRow
-            {
-                wave = wave,
-                swarm = last.swarm + extra,
-                heavy = last.heavy,
-                ranged = last.ranged,
-                bomber = last.bomber
-            };
+            WaveRow endless = last.Clone(wave);
+            endless.AddCount(EnemyKind.Swarm, extra);
+            return endless;
         }
 
         /// <summary>取某一类敌人的生成参数；配表里没配这一类时返回 null（刷怪器按默认参数处理）。</summary>
