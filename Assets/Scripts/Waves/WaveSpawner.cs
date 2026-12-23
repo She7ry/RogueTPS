@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using RogueTPS.Enemies;
 using RogueTPS.Game;
+using RogueTPS.Maps;
 using RogueTPS.Props;
 using UnityEngine;
 
@@ -37,6 +38,7 @@ namespace RogueTPS.Waves
         private readonly int[] _planned = new int[KindCount]; // 下标 = (int)EnemyKind
         private readonly int[] _reinforcements = new int[KindCount]; // 下标 = (int)EnemyKind
         private WaveTable _table;
+        private MapDefinition _map;
         private float _spawnTimer;
         private bool _running;
         private EnemyHealth _boss;
@@ -174,9 +176,30 @@ namespace RogueTPS.Waves
             return true;
         }
 
+        /// <summary>当前地图（GameDirector 在 Awake 里设置）；没设置时按场景字段和默认表走。</summary>
+        public MapDefinition Map => _map;
+
         private void Awake()
         {
             EnsureTable();
+        }
+
+        /// <summary>
+        /// 换地图：记录地图、清掉上一张图留下的波次状态，配表在下次读取时按新地图懒解析。
+        /// 地图为空时退回场景上的 waveTable 字段，再空则用代码默认表。
+        /// </summary>
+        public void SetMap(MapDefinition map)
+        {
+            _map = map;
+            _table = null;
+            _warnedMissingPrefab = false;
+            _boss = null;
+            _alive.Clear();
+            _queue.Clear();
+            _reinforcementQueue.Clear();
+            for (int i = 0; i < _planned.Length; i++) _planned[i] = 0;
+            for (int i = 0; i < _reinforcements.Length; i++) _reinforcements[i] = 0;
+            _running = false;
         }
 
         public void StartWave(int wave)
@@ -256,7 +279,9 @@ namespace RogueTPS.Waves
 
         private void EnsureTable()
         {
-            if (_table == null) _table = waveTable != null ? waveTable : WaveTable.CreateDefault();
+            if (_table != null) return;
+            if (_map != null && _map.waveTable != null) _table = _map.waveTable;
+            else _table = waveTable != null ? waveTable : WaveTable.CreateDefault();
         }
 
         /// <summary>

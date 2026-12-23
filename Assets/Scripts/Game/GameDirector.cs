@@ -5,6 +5,7 @@ using RogueTPS.Audio;
 using RogueTPS.Cameras;
 using RogueTPS.Characters;
 using RogueTPS.Inputs;
+using RogueTPS.Maps;
 using RogueTPS.Player;
 using RogueTPS.UI;
 using RogueTPS.Upgrades;
@@ -35,6 +36,9 @@ namespace RogueTPS.Game
         [SerializeField] private float hurtShake = 0.25f;
         [SerializeField] private int rerollsPerRun = 3;
 
+        [Tooltip("按顺序排列的地图。第 1 张留空时用代码默认的「冰封科研站」；整张数组留空时只有这一张。")]
+        [SerializeField] private MapDefinition[] maps;
+
         private float _phaseTimer;
         private UpgradeDefinition[] _offer;
         private CharacterVisual _visual;
@@ -50,6 +54,35 @@ namespace RogueTPS.Game
         public static GameDirector Instance { get; private set; }
 
         public ArenaBuilder Arena => arena;
+
+        /// <summary>刷怪器（入口召唤、Bridge 验证用）。</summary>
+        public WaveSpawner Spawner => spawner;
+
+        private MapDefinition _defaultMap;
+
+        /// <summary>当前地图；没配资产时是代码默认的「冰封科研站」实例。</summary>
+        public MapDefinition CurrentMap { get; private set; }
+
+        /// <summary>当前地图在 maps 数组里的下标（从 0 起）。</summary>
+        public int MapIndex { get; private set; }
+
+        /// <summary>当前地图名（HUD 用）。</summary>
+        public string MapTitle => CurrentMap != null ? CurrentMap.title : "冰封科研站";
+
+        /// <summary>一共几张地图（没配数组时按 1 张算）。</summary>
+        public int MapCount => maps != null && maps.Length > 0 ? maps.Length : 1;
+
+        /// <summary>当前是不是最后一张地图：末位地图不开入口，继续无尽尾段。</summary>
+        public bool IsLastMap => MapIndex >= MapCount - 1;
+
+        /// <summary>按序号取地图；这一格没配资产时返回代码默认的「冰封科研站」。</summary>
+        private MapDefinition ResolveMap(int index)
+        {
+            if (maps != null && index >= 0 && index < maps.Length && maps[index] != null) return maps[index];
+            if (_defaultMap == null) _defaultMap = MapDefinition.CreateDefaultIceStation();
+            return _defaultMap;
+        }
+
         public Transform PlayerTransform { get; private set; }
         public PlayerHealth PlayerHealth { get; private set; }
         public PlayerController PlayerController { get; private set; }
@@ -137,8 +170,10 @@ namespace RogueTPS.Game
             if (hud == null) hud = GetComponent<HudController>();
             if (cameraRig == null) cameraRig = FindObjectOfType<TpsCameraRig>();
 
+            CurrentMap = ResolveMap(MapIndex);
             if (arena != null) arena.Build();
-            SpawnPlayer();
+            if (spawner != null) spawner.SetMap(CurrentMap);
+            SpawnPlayer(CurrentMap != null ? CurrentMap.playerSpawn : new Vector3(0f, 0.1f, 0f));
             if (hud != null) hud.Bind(this);
         }
 
@@ -436,11 +471,11 @@ namespace RogueTPS.Game
             if (_visual != null) _visual.ShowOnlyWeapon(weapon.Name);
         }
 
-        private void SpawnPlayer()
+        private void SpawnPlayer(Vector3 position)
         {
             if (playerPrefab == null) return;
 
-            GameObject go = Instantiate(playerPrefab, new Vector3(0f, 0.1f, 0f), Quaternion.identity);
+            GameObject go = Instantiate(playerPrefab, position, Quaternion.identity);
             go.name = "Player";
             PlayerTransform = go.transform;
             PlayerHealth = go.GetComponent<PlayerHealth>();
