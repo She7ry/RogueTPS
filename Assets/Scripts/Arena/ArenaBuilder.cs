@@ -225,6 +225,10 @@ namespace RogueTPS.Arena
                 var volume = FindObjectOfType<UnityEngine.Rendering.Volume>();
                 if (volume != null) volume.sharedProfile = theme.volumeProfile;
             }
+
+            // 运行时换了天空盒，环境光探针不会自己重算：必须手动刷新，否则阴影还带着旧天空的颜色，
+            // 换成明亮的天空后甚至会黑成一片。
+            DynamicGI.UpdateEnvironment();
         }
 
         /// <summary>场景主光：优先用序列化字段，留空时找场景里的平行光。</summary>

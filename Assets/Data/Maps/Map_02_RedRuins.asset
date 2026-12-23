@@ -14,11 +14,16 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   title: "\u8D64\u7802\u5E9F\u589F"
   bossName: "\u8D64\u7802\u5DE8\u50CF"
-  swarmPrefab: {fileID: 0}
-  heavyPrefab: {fileID: 0}
-  rangedPrefab: {fileID: 0}
-  bomberPrefab: {fileID: 0}
-  bossPrefab: {fileID: 0}
+  swarmPrefab: {fileID: 563944298870203607, guid: cf56f4d49dea7164484c16db5d68ecbe,
+    type: 3}
+  heavyPrefab: {fileID: 7178710013872222346, guid: 9bf6c93ee34a54b4c9a67cc6b46834c0,
+    type: 3}
+  rangedPrefab: {fileID: 4714792802637523458, guid: 4892e2993a472f04ca698e364899c0da,
+    type: 3}
+  bomberPrefab: {fileID: 2993150619126000200, guid: e2a4d688d93054f468220d4918c72bcd,
+    type: 3}
+  bossPrefab: {fileID: 3276251982990592236, guid: 045d670b08640e14b854b91c720c6986,
+    type: 3}
   waveTable: {fileID: 11400000, guid: 3eeb1a257f35e9c4294d6cb13ce91ce9, type: 2}
   waves: 5
   healthMultiplier: 1
@@ -29,5 +34,5 @@ MonoBehaviour:
   playerSpawn: {x: 0, y: 0.1, z: 0}
   exitPosition: {x: 0, y: 0, z: 0}
   exitPrefab: {fileID: 0}
-  portalColor: {r: 1, g: 0.69411767, b: 0.23137255, a: 1}
-  enemyTint: {r: 0.7019608, g: 0.1254902, b: 0.16470589, a: 1}
+  portalColor: {r: 1, g: 0.44, b: 0.044, a: 1}
+  enemyTint: {r: 1, g: 1, b: 1, a: 1}
