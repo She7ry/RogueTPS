@@ -32,6 +32,10 @@ namespace RogueTPS.UI
         private TextMeshProUGUI _enemiesText;
         private TextMeshProUGUI _bannerText;
         private float _bannerTimer;
+        private Image _fadeImage;
+        private float _fadeTimer;
+        private float _fadeDuration;
+        private bool _fading;
         private GameObject _upgradePanel;
         private TextMeshProUGUI[] _cardTitles;
         private TextMeshProUGUI[] _cardDescriptions;
@@ -119,14 +123,60 @@ namespace RogueTPS.UI
                 _bannerText.alpha = Mathf.Clamp01(_bannerTimer / 0.5f);
                 if (_bannerTimer <= 0f) _bannerText.gameObject.SetActive(false);
             }
+
+            if (_fading)
+            {
+                _fadeTimer += Time.unscaledDeltaTime;
+                float t = Mathf.Clamp01(_fadeTimer / _fadeDuration);
+                Color color = _fadeImage.color;
+                color.a = t;
+                _fadeImage.color = color;
+                if (t >= 1f) _fading = false;
+            }
+        }
+
+        /// <summary>显示一条横幅，seconds 秒后淡出（最后 0.5 秒渐隐）。</summary>
+        private void ShowBanner(string text, float seconds, float fontSize)
+        {
+            _bannerText.text = text;
+            _bannerText.fontSize = fontSize;
+            _bannerText.alpha = 1f;
+            _bannerText.gameObject.SetActive(true);
+            _bannerTimer = seconds;
         }
 
         public void OnWaveStarted(int wave)
         {
-            _bannerText.text = $"第 {wave} 波来袭";
-            _bannerText.alpha = 1f;
-            _bannerText.gameObject.SetActive(true);
-            _bannerTimer = 2f;
+            ShowBanner($"第 {wave} 波来袭", 2f, 72f);
+        }
+
+        /// <summary>入口开启：横幅提示一次，之后顶部第二行常驻（由 GameDirector 的阶段驱动）。</summary>
+        public void OnExitOpened()
+        {
+            ShowBanner("入口已开启 · 前往中心广场的光柱", 2.5f, 56f);
+        }
+
+        /// <summary>全屏黑遮罩从透明渐变到全黑（切图过场用，不受 timeScale 影响）。</summary>
+        public void FadeOut(float seconds)
+        {
+            EnsureBuilt();
+            _fadeDuration = Mathf.Max(0.01f, seconds);
+            _fadeTimer = 0f;
+            _fading = true;
+            _fadeImage.color = new Color(0f, 0f, 0f, 0f);
+            _fadeImage.gameObject.SetActive(true);
+        }
+
+        /// <summary>收起黑遮罩。</summary>
+        public void FadeIn()
+        {
+            _fading = false;
+            _fadeTimer = 0f;
+            if (_fadeImage != null)
+            {
+                _fadeImage.color = new Color(0f, 0f, 0f, 0f);
+                _fadeImage.gameObject.SetActive(false);
+            }
         }
 
         public void ShowUpgrades(IReadOnlyList<UpgradeDefinition> offer)
@@ -262,6 +312,26 @@ namespace RogueTPS.UI
             BuildBanner(root);
             BuildUpgradePanel(root);
             BuildGameOverPanel(root);
+            BuildFadeMask();
+        }
+
+        /// <summary>切图用的全屏黑遮罩，单独一个 Canvas（sortingOrder 20，盖在 HUD 和 Boss 血条之上）。</summary>
+        private void BuildFadeMask()
+        {
+            var canvasGo = new GameObject("FadeCanvas", typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));
+            canvasGo.transform.SetParent(transform, false);
+            var canvas = canvasGo.GetComponent<Canvas>();
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            canvas.sortingOrder = 20;
+            var scaler = canvasGo.GetComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1920f, 1080f);
+            scaler.matchWidthOrHeight = 0.5f;
+
+            _fadeImage = CreateImage(canvasGo.transform, "FadeMask", new Color(0f, 0f, 0f, 0f));
+            Place(_fadeImage.rectTransform, Vector2.zero, Vector2.one, Center, Vector2.zero, Vector2.zero);
+            _fadeImage.raycastTarget = false;
+            _fadeImage.gameObject.SetActive(false);
         }
 
         /// <summary>左下角武器区：武器名 + 类别徽标 + 12 格 Buff 条。</summary>

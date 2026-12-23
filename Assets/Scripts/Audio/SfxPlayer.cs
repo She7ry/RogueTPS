@@ -16,6 +16,7 @@ namespace RogueTPS.Audio
         private const string KillPath = "Audio/SFX/kill";
         private const string HurtPath = "Audio/SFX/hurt";
         private const string UpgradePath = "Audio/SFX/upgrade";
+        private const string PortalPath = "Audio/SFX/portal";
         private const string BgmPath = "Audio/BGM/main";
         private const int VoiceCount = 8;
 
@@ -41,6 +42,9 @@ namespace RogueTPS.Audio
         public static void PlayHurt() => Play(HurtPath);
 
         public static void PlayUpgrade() => Play(UpgradePath);
+
+        /// <summary>入口激活音；音频没导入时静默跳过。</summary>
+        public static void PlayPortal() => Play(PortalPath);
 
         /// <summary>BGM 循环播放入口：已经在播同一首时不会重播；音频缺失时什么都不做。</summary>
         public static void PlayBgmLoop()

@@ -215,6 +215,9 @@ MonoBehaviour:
     type: 3}
   hurtShake: 0.25
   rerollsPerRun: 3
+  maps:
+  - {fileID: 0}
+  - {fileID: 0}
 --- !u!114 &1063511324
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -245,6 +248,7 @@ MonoBehaviour:
   - {fileID: 5073462806864911652, guid: ea8242c8de086124aaa4d9cb0b212a2b, type: 3}
   maxAlive: 6
   spawnInterval: 0.6
+  reinforcementAliveBonus: 0
   minSpawnDistance: 18
 --- !u!114 &1063511326
 MonoBehaviour:

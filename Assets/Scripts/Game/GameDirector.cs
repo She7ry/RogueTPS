@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using RogueTPS.Arena;
 using RogueTPS.Audio;
@@ -25,7 +26,11 @@ namespace RogueTPS.Game
             Intro,
             Fighting,
             Upgrade,
-            Dead
+            Dead,
+            /// <summary>入口已开启，等玩家走进光柱。</summary>
+            ExitOpen,
+            /// <summary>正在切图（淡出中）：不响应玩法输入，也不抢鼠标。</summary>
+            Transition
         }
 
         [SerializeField] private ArenaBuilder arena;
@@ -40,6 +45,7 @@ namespace RogueTPS.Game
         [SerializeField] private MapDefinition[] maps;
 
         private float _phaseTimer;
+        private bool _exitPending;
         private UpgradeDefinition[] _offer;
         private CharacterVisual _visual;
         private ConditionalBuffs _conditionalBuffs;
@@ -211,6 +217,10 @@ namespace RogueTPS.Game
                         CurrentPhase = Phase.Upgrade;
                         _phaseTimer = 1f;
                         _offer = null;
+                        // 清完本图最后一波且不是末位地图：选完卡开入口（末位地图继续无尽尾段）。
+                        _exitPending = CurrentMap != null
+                            && Wave >= Mathf.Max(1, CurrentMap.waves)
+                            && !IsLastMap;
                     }
                     break;
 
@@ -263,6 +273,13 @@ namespace RogueTPS.Game
             SetCursorLocked(true);
             if (hud != null) hud.HideUpgrades();
 
+            if (_exitPending)
+            {
+                _exitPending = false;
+                OpenExit();
+                return;
+            }
+
             CurrentPhase = Phase.Intro;
             _phaseTimer = 1.5f;
         }
@@ -281,6 +298,14 @@ namespace RogueTPS.Game
             if (offer.Length == 0)
             {
                 // R5：候选池被过滤空了，跳过本次发牌直接进入下一波，绝不停在 timeScale = 0 的选卡界面。
+                // Boss 波清空的标记在清波时已经记下，不依赖选卡是否发生：入口照样要开。
+                if (_exitPending)
+                {
+                    _exitPending = false;
+                    OpenExit();
+                    return;
+                }
+
                 CurrentPhase = Phase.Intro;
                 _phaseTimer = 1.5f;
                 return;
@@ -606,10 +631,75 @@ namespace RogueTPS.Game
             BuffsChanged?.Invoke();
         }
 
+        /// <summary>在地图的 exitPosition 生成入口并进入 ExitOpen 阶段；玩法输入保持开启。</summary>
+        public void OpenExit()
+        {
+            Vector3 position = CurrentMap != null ? CurrentMap.exitPosition : Vector3.zero;
+            Color color = CurrentMap != null ? CurrentMap.portalColor : new Color(1f, 0.694f, 0.231f, 1f);
+            GameObject prefab = CurrentMap != null ? CurrentMap.exitPrefab : null;
+
+            MapExit exit;
+            if (prefab != null)
+            {
+                GameObject go = Instantiate(prefab, position, Quaternion.identity);
+                go.name = prefab.name;
+                exit = go.GetComponent<MapExit>();
+                if (exit == null) exit = go.AddComponent<MapExit>();
+                exit.Configure(color);
+            }
+            else
+            {
+                exit = MapExit.Create(position, color);
+            }
+
+            CurrentPhase = Phase.ExitOpen;
+            GameInput.GameplayEnabled = true;
+            SetCursorLocked(true);
+            if (hud != null) hud.OnExitOpened();
+        }
+
+        /// <summary>玩家走进入口：淡出 → 保存本局状态 → 切到下一张地图。</summary>
+        public void EnterExit()
+        {
+            if (CurrentPhase != Phase.ExitOpen) return;
+            StartCoroutine(EnterExitRoutine());
+        }
+
+        private IEnumerator EnterExitRoutine()
+        {
+            CurrentPhase = Phase.Transition;
+            GameInput.GameplayEnabled = false;
+            SetCursorLocked(false);
+
+            // 过场不冻结时间：timeScale 保持 1，相机继续跟随。
+            if (hud != null) hud.FadeOut(0.5f);
+            float wait = 0.5f;
+            while (wait > 0f)
+            {
+                wait -= Time.unscaledDeltaTime;
+                yield return null;
+            }
+
+            RunState state = RunState.Create();
+            CaptureTo(state);
+            state.MapIndex = MapIndex + 1;
+            SceneManager.LoadScene(gameObject.scene.name);
+        }
+
+        /// <summary>自动化测试用：不走入口，直接保存本局状态并切到下一张地图。</summary>
+        public void LoadNextMapForTest()
+        {
+            RunState state = RunState.Create();
+            CaptureTo(state);
+            state.MapIndex = MapIndex + 1;
+            SceneManager.LoadScene(gameObject.scene.name);
+        }
+
         private void Restart()
         {
             Time.timeScale = 1f;
             GameInput.GameplayEnabled = true;
+            RunState.Reset();
             SceneManager.LoadScene(gameObject.scene.name);
         }
 
@@ -618,6 +708,9 @@ namespace RogueTPS.Game
         /// </summary>
         private void UpdateCursor()
         {
+            // 切图过场：不锁也不解锁，交给淡出遮罩。
+            if (CurrentPhase == Phase.Transition) return;
+
             if (GameInput.GameplayEnabled && CurrentPhase != Phase.Dead)
             {
                 // 按 Esc 会被系统解锁，再点一下画面就重新锁定。
