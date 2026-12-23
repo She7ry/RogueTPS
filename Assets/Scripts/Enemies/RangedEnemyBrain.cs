@@ -36,6 +36,12 @@ namespace RogueTPS.Enemies
         /// <summary>这个敌人一共开过几枪。</summary>
         public int ShotsFired { get; private set; }
 
+        /// <summary>按地图倍率缩放弹丸伤害（刷怪时调用一次）。</summary>
+        public override void ScaleDamage(float scale)
+        {
+            projectileDamage *= Mathf.Max(0f, scale);
+        }
+
         protected override void OnAwake()
         {
             // 首枪延迟随机，避免几只远程同时开火。

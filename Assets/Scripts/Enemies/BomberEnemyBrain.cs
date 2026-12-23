@@ -32,6 +32,12 @@ namespace RogueTPS.Enemies
         /// <summary>是否已经引爆。</summary>
         public bool HasExploded => _exploded;
 
+        /// <summary>按地图倍率缩放爆炸伤害（刷怪时调用一次）。</summary>
+        public override void ScaleDamage(float scale)
+        {
+            explosionDamage *= Mathf.Max(0f, scale);
+        }
+
         public override Vector3 Think(float dt, Transform target, out Vector3 faceDirection)
         {
             GetFlatTarget(target, out float distance, out Vector3 direction);

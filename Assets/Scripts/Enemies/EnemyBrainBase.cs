@@ -36,6 +36,11 @@ namespace RogueTPS.Enemies
         /// </summary>
         public abstract Vector3 Think(float dt, Transform target, out Vector3 faceDirection);
 
+        /// <summary>按地图倍率缩放这个 AI 自己的伤害（远程弹丸 / 自爆爆炸）。默认什么都不做。</summary>
+        public virtual void ScaleDamage(float scale)
+        {
+        }
+
         /// <summary>到目标的水平距离、水平方向（距离太近时用自身朝向兜底）。</summary>
         protected void GetFlatTarget(Transform target, out float distance, out Vector3 direction)
         {

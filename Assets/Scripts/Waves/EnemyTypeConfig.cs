@@ -10,9 +10,6 @@ namespace RogueTPS.Waves
     {
         public EnemyKind kind = EnemyKind.Swarm;
 
-        [Tooltip("专属预制体。留空时按类型序号从刷怪器的兜底预制体数组里取。")]
-        public GameObject prefab;
-
         [Tooltip("血量 = 预制体血量 × 该值 + healthPerWave ×（波次 - 1）")]
         public float healthScale = 1f;
 

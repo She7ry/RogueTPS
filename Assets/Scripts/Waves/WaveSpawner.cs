@@ -300,7 +300,7 @@ namespace RogueTPS.Waves
                 if (!_warnedMissingPrefab)
                 {
                     _warnedMissingPrefab = true;
-                    Debug.LogWarning($"[WaveSpawner] 第 {CurrentWave} 波的 {kind} 没有可用预制体（配表 prefab 为空且 enemyPrefabs 数组为空），已跳过。");
+                    Debug.LogWarning($"[WaveSpawner] 第 {CurrentWave} 波的 {kind} 没有可用预制体（地图未配置造型且兜底数组为空），已跳过。");
                 }
                 return true;
             }
@@ -321,7 +321,9 @@ namespace RogueTPS.Waves
             var health = go.GetComponent<EnemyHealth>();
             if (health != null)
             {
-                health.SetMaxHealth(Mathf.Max(1f, health.MaxHealth * config.healthScale + config.healthPerWave * (wave - 1)));
+                float maxHealth = health.MaxHealth * config.healthScale + config.healthPerWave * (wave - 1);
+                if (_map != null) maxHealth *= _map.healthMultiplier;
+                health.SetMaxHealth(Mathf.Max(1f, maxHealth));
                 health.Died += OnEnemyDied;
                 _alive.Add(new SpawnedEnemy(health, kind));
                 if (kind == EnemyKind.Boss) _boss = health;
@@ -335,10 +337,19 @@ namespace RogueTPS.Waves
                 if (config.maxSpeed > 0f) speed = Mathf.Min(config.maxSpeed, speed);
                 controller.MoveSpeed = speed;
                 controller.KnockbackScale = config.knockbackScale;
-                controller.AttackDamage = controller.AttackDamage * config.attackDamageScale;
+                float damage = controller.AttackDamage * config.attackDamageScale;
+                if (_map != null) damage *= _map.damageMultiplier;
+                controller.AttackDamage = damage;
             }
 
             AttachBrain(go, kind);
+
+            // 远程弹丸 / 自爆爆炸的伤害在 Brain 的序列化字段上，按地图倍率缩放一次。
+            if (_map != null)
+            {
+                var brain = go.GetComponent<EnemyBrainBase>();
+                if (brain != null) brain.ScaleDamage(_map.damageMultiplier);
+            }
 
             if (scale > 0f && !Mathf.Approximately(scale, 1f))
                 go.transform.localScale = go.transform.localScale * scale;
@@ -353,11 +364,14 @@ namespace RogueTPS.Waves
             return true;
         }
 
-        /// <summary>专属预制体优先；没有就按类型序号从兜底数组里取。</summary>
+        /// <summary>地图上配的造型优先；没有就按类型序号从兜底数组里取；都没有返回 null。</summary>
         private GameObject ResolvePrefab(EnemyKind kind)
         {
-            EnemyTypeConfig config = _table != null ? _table.GetType(kind) : null;
-            if (config != null && config.prefab != null) return config.prefab;
+            if (_map != null)
+            {
+                GameObject fromMap = _map.PrefabFor(kind);
+                if (fromMap != null) return fromMap;
+            }
             if (enemyPrefabs == null || enemyPrefabs.Length == 0) return null;
             return enemyPrefabs[(int)kind % enemyPrefabs.Length];
         }
