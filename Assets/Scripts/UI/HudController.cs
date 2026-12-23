@@ -21,6 +21,10 @@ namespace RogueTPS.UI
         private static readonly Color HealthColor = new Color(0.36f, 0.84f, 0.48f);
         private static readonly Color TextColor = new Color(0.96f, 0.97f, 0.98f);
         private static readonly Color CommonColor = new Color(0.78f, 0.80f, 0.84f);
+        private static readonly Color ExitHintColor = new Color(1f, 0.694f, 0.231f, 1f); // 琥珀 #FFB13B
+
+        /// <summary>入口开启期间顶部第二行的常驻提示。</summary>
+        private const string ExitHintText = "入口已开启 · 走进光柱前往下一张地图";
         private static readonly Color RareColor = new Color(0.38f, 0.68f, 1f);
         private static readonly Color EpicColor = new Color(0.80f, 0.48f, 1f);
 
@@ -92,8 +96,16 @@ namespace RogueTPS.UI
         public void Bind(GameDirector game)
         {
             EnsureBuilt();
+
+            // 先退订旧的再订阅新的：重复 Bind 不会让同一个回调挂两次。
+            if (_game != null)
+            {
+                if (_game.PlayerHealth != null) _game.PlayerHealth.Changed -= OnHealthChanged;
+                _game.BuffsChanged -= OnBuffsChanged;
+            }
+
             _game = game;
-            if (_game.PlayerHealth == null) return;
+            if (_game == null || _game.PlayerHealth == null) return;
             _game.PlayerHealth.Changed += OnHealthChanged;
             OnHealthChanged(_game.PlayerHealth.Health, _game.PlayerHealth.MaxHealth);
             _game.BuffsChanged += OnBuffsChanged;
@@ -113,8 +125,12 @@ namespace RogueTPS.UI
             _crosshair.gameObject.SetActive(GameInput.GameplayEnabled);
 
             if (_game == null) return;
-            _waveText.text = _game.Wave > 0 ? $"第 {_game.Wave} 波" : "准备";
-            _enemiesText.text = $"剩余敌人 {_game.EnemiesRemaining}";
+            _waveText.text = _game.Wave > 0 ? $"{_game.MapTitle} · 第 {_game.Wave} 波" : $"{_game.MapTitle} · 准备";
+
+            bool exitOpen = _game.CurrentPhase == GameDirector.Phase.ExitOpen;
+            _enemiesText.text = exitOpen ? ExitHintText : $"剩余敌人 {_game.EnemiesRemaining}";
+            _enemiesText.color = exitOpen ? ExitHintColor : TextColor;
+
             RefreshConditionalStates();
 
             if (_bannerTimer > 0f)
@@ -147,7 +163,21 @@ namespace RogueTPS.UI
 
         public void OnWaveStarted(int wave)
         {
+            bool bossWave = _game != null && _game.Spawner != null && _game.Spawner.IsBossWave;
+            if (bossWave)
+            {
+                string bossName = _game.CurrentMap != null ? _game.CurrentMap.bossName : "BOSS";
+                ShowBanner($"第 {wave} 波 · Boss 来袭 · {bossName}", 2.5f, 56f);
+                return;
+            }
+
             ShowBanner($"第 {wave} 波来袭", 2f, 72f);
+        }
+
+        /// <summary>进图横幅：index 从 1 起。</summary>
+        public void OnMapEntered(int index, string title)
+        {
+            ShowBanner($"第 {index} 张地图 · {title}", 2.5f, 56f);
         }
 
         /// <summary>入口开启：横幅提示一次，之后顶部第二行常驻（由 GameDirector 的阶段驱动）。</summary>
@@ -267,9 +297,10 @@ namespace RogueTPS.UI
             _upgradePanel.SetActive(false);
         }
 
-        public void ShowGameOver(int wave)
+        /// <summary>死亡面板。mapIndex 从 0 起；文案按 D9 只写序号和波次，mapTitle 留给以后按需扩展。</summary>
+        public void ShowGameOver(int mapIndex, string mapTitle, int wave)
         {
-            _gameOverDetail.text = $"坚持到第 {wave} 波 · 按 R 重新开始";
+            _gameOverDetail.text = $"坚持到第 {mapIndex + 1} 张地图 · 第 {wave} 波 · 按 R 重新开始";
             _gameOverPanel.SetActive(true);
         }
 
@@ -472,7 +503,7 @@ namespace RogueTPS.UI
 
         private void BuildStatus(Transform root)
         {
-            _waveText = CreateText(root, "准备", 40f, TextAlignmentOptions.Center);
+            _waveText = CreateText(root, "准备", 34f, TextAlignmentOptions.Center);
             Place(_waveText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -30f), new Vector2(500f, 56f));
 
             _enemiesText = CreateText(root, "剩余敌人 0", 28f, TextAlignmentOptions.Center);

@@ -200,6 +200,7 @@ namespace RogueTPS.Game
             _phaseTimer = 1.5f;
             SetCursorLocked(true);
             SfxPlayer.PlayBgmLoop();
+            if (hud != null) hud.OnMapEntered(MapIndex + 1, MapTitle);
         }
 
         private void Update()
@@ -553,7 +554,7 @@ namespace RogueTPS.Game
             CurrentPhase = Phase.Dead;
             GameInput.GameplayEnabled = false;
             SetCursorLocked(false);
-            if (hud != null) hud.ShowGameOver(Wave);
+            if (hud != null) hud.ShowGameOver(MapIndex, MapTitle, Wave);
         }
 
         /// <summary>把本局状态写进 RunState（进入口、切图前调用）。</summary>
