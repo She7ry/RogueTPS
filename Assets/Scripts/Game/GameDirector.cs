@@ -57,6 +57,9 @@ namespace RogueTPS.Game
         /// <summary>三选一全是武器卡时，最多整体重抽几次。</summary>
         private const int MaxWeaponOnlyRedraws = 3;
 
+        /// <summary>调试快捷键跳到哪张地图（下标 1 = 地图 2）。</summary>
+        private const int DebugJumpMapIndex = 1;
+
         public static GameDirector Instance { get; private set; }
 
         public ArenaBuilder Arena => arena;
@@ -171,6 +174,9 @@ namespace RogueTPS.Game
         {
             Instance = this;
             RerollsRemaining = Mathf.Max(0, rerollsPerRun);
+
+            // 场景重载后玩法输入必须恢复：过场期间是关掉的，而 GameInput 的静态值不会随场景重置。
+            GameInput.GameplayEnabled = true;
             if (arena == null) arena = GetComponent<ArenaBuilder>();
             if (spawner == null) spawner = GetComponent<WaveSpawner>();
             if (hud == null) hud = GetComponent<HudController>();
@@ -205,6 +211,9 @@ namespace RogueTPS.Game
 
         private void Update()
         {
+            // 调试快捷键：M = 直接跳到地图 2（下标 1）。
+            if (GameInput.ReadDebugJumpPressed()) JumpToMapForDebug(DebugJumpMapIndex);
+
             switch (CurrentPhase)
             {
                 case Phase.Intro:
@@ -693,6 +702,21 @@ namespace RogueTPS.Game
             RunState state = RunState.Create();
             CaptureTo(state);
             state.MapIndex = MapIndex + 1;
+            SceneManager.LoadScene(gameObject.scene.name);
+        }
+
+        /// <summary>
+        /// 调试快捷键（默认 M）：直接跳到指定地图，保留当前构筑和血量。
+        /// 玩家已死亡或正在切图时不响应；已经在目标地图时等于重开这一张。
+        /// </summary>
+        public void JumpToMapForDebug(int mapIndex)
+        {
+            if (CurrentPhase == Phase.Transition || CurrentPhase == Phase.Dead) return;
+            if (PlayerHealth == null || PlayerHealth.IsDead) return;
+
+            RunState state = RunState.Create();
+            CaptureTo(state);
+            state.MapIndex = Mathf.Max(0, mapIndex);
             SceneManager.LoadScene(gameObject.scene.name);
         }
 
