@@ -40,7 +40,7 @@ Phase B 全部步骤编译通过后才提交；提交前每次都检查了 `git 
 | 1 | 通过 | 第 5 波清空后 `Upgrade → ExitOpen`，`Map == 1`，入口存在且 1.0 s 内不可触发（0.4 s 时 `IsActivated = false`、阶段仍为 `ExitOpen`） |
 | 2 | 通过 | 进入入口后 `MapIndex == 1`、`Wave == 0`（Intro 结束后为 1）、`WaveSpawner.Table` 为 `WaveTable_RedRuins`、场地与主题一致、玩家位置 (0.00, 0.10, 0.00) |
 | 3 | 通过 | 卡与层数、获得顺序、武器名、通用 / 专有修正（含休眠槽）、生命上限、重掷次数、`PropStats.KillsSinceLastDrop` 切换前后相等；血量 40/100 → 70/100（+ floor(100 × 0.3)），满血 125/125 时封顶不溢出 |
-| 4 | 通过 | `KillFrenzyTimeLeft == 0`、`Time.timeScale == 1`、`GameInput.GameplayEnabled == true` |
+| 4 | 通过（入口路径的修复见第 7 节） | `KillFrenzyTimeLeft == 0`、`Time.timeScale == 1`、`GameInput.GameplayEnabled == true` |
 | 5 | 通过 | 地图 2 第 1 波蜂群 30、重装 220；第 5 波 Boss `MaxHealth = 2600` |
 | 6 | 通过 | 半血时 `SpawnReinforcements(Swarm, 3)` 恰好一次；清波前 `EnemiesRemaining` 含召唤物（13 → 16） |
 | 7 | 通过 | 死亡面板「坚持到第 1 张地图 · 第 1 波 · 按 R 重新开始」；按 R 后 `Map == 1`、`Wave == 0`、保留项回到初始值 |
@@ -133,3 +133,22 @@ Phase B 全部步骤编译通过后才提交；提交前每次都检查了 `git 
 5. **场景里的爆炸桶是运行时散布的模型，没有挂 `ExplosiveBarrel` 脚本。** 冲刺 1 报告第 5 节已记录；本冲刺回归 B2 时仍需用 Bridge 现建桶验证。
 6. **地图 2 的占位染色偏暗。** 绯红 `#B3202A` 乘到共用预制体的材质基色上，敌人整体偏暗红；资产接入后由专属材质接管。
 7. **环境光主题字段在 Skybox 模式下不生效。** `ambientSkyColor` 只在 `ambientIntensity > 0` 时写入，且不切换 `ambientMode`（见第 4 节第 9 条）。
+
+## 7. 报告落盘后的补充（2026-12-23，提交 `e2311a0`）
+
+### 7.1 修复：走进入口后玩法输入没有恢复
+
+- **现象**：玩家走进光柱切到地图 2 后不能移动、不能开枪、不能转镜头。
+- **原因**：`EnterExit` 过场期间把 `GameInput.GameplayEnabled` 置为 `false`，而它是静态值、不会随场景重载重置（`GameInput` 的重置只在 `SubsystemRegistration`，一局只跑一次）；新场景的 `GameDirector.Awake` 没有恢复它。按 R 重开不受影响，因为 `Restart()` 显式置回了 `true`。
+- **为什么前面的验证没抓到**：S3 的跨图断言是在 `GameplayEnabled` 本来就是 `true` 的情况下做的；S4 / S7 的入口验证只断言了地图序号、状态和主题，没有验证玩家能否操作。
+- **修复**：`GameDirector.Awake` 里统一 `GameInput.GameplayEnabled = true`，所有切图路径（入口、调试跳转、按 R）都覆盖。
+- **验证**：真实走完地图 1 的 5 波 → 入口 → 地图 2 后，`gameplay = true`、`timeScale = 1`，玩家 0.7 秒内移动 5.76 m；控制台 0 错误。
+- **报告更正**：第 3.1 节断言 4 当时的"通过"只覆盖了普通重载路径，入口路径是这次补验并修复的。
+
+### 7.2 新增：M 键直接跳到地图 2（调试用）
+
+- **按键**：`M`（`GameInput.ReadDebugJumpPressed()`；自动化测试走 `OverrideDebugJump`）。
+- **行为**：`GameDirector.JumpToMapForDebug(1)` —— 保存本局状态、把地图下标设为 1（地图 2）、重载场景。卡、层数、武器、修正、生命上限与当前血量、重掷次数全部保留，进图按地图 2 的 `healOnEnter` 回血。
+- **守卫**：玩家已死亡或正在切图（`Dead` / `Transition`）时不响应；已经在地图 2 时按下等于重开这一张。
+- **验证**：地图 1 选一张卡后按 M → `MapIndex = 1`、标题「赤砂废墟」、武器与层数不变、有效伤害不变、`gameplay = true`，玩家 0.7 秒内移动 4.55 m；控制台 0 错误。
+- **说明**：这个键在编辑器与打包版本里都生效（没有加 `UNITY_EDITOR` / `DEVELOPMENT_BUILD` 开关）。如果不想让它出现在正式版本里，在 `GameInput.ReadDebugJumpPressed()` 里加一行条件即可。
