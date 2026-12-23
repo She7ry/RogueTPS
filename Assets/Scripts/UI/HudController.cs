@@ -41,6 +41,7 @@ namespace RogueTPS.UI
         private float _fadeDuration;
         private bool _fading;
         private GameObject _upgradePanel;
+        private TextMeshProUGUI _upgradeSubtitle;
         private TextMeshProUGUI[] _cardTitles;
         private TextMeshProUGUI[] _cardDescriptions;
         private TextMeshProUGUI[] _cardRarities;
@@ -221,8 +222,34 @@ namespace RogueTPS.UI
                 _cardRarities[i].color = has ? RarityColor(upgrade.Rarity) : TextColor;
                 _cardImages[i].color = has ? CardColorFor(upgrade) : CardColor;
             }
+            RefreshSubtitle();
             RefreshReroll();
             _upgradePanel.SetActive(true);
+        }
+
+        /// <summary>
+        /// 三选一副标题：普通波写本波结算；Boss 波写"Boss 已击破"，
+        /// 只有不是末位地图（清完 Boss 会开入口）时才追加"选完开启入口"。
+        /// </summary>
+        private void RefreshSubtitle()
+        {
+            if (_upgradeSubtitle == null) return;
+            if (_game == null)
+            {
+                _upgradeSubtitle.text = string.Empty;
+                return;
+            }
+
+            bool bossWave = _game.Spawner != null && _game.Spawner.IsBossWave;
+            if (!bossWave)
+            {
+                _upgradeSubtitle.text = $"{_game.MapTitle} · 第 {_game.Wave} 波结算";
+                return;
+            }
+
+            _upgradeSubtitle.text = _game.IsLastMap
+                ? $"{_game.MapTitle} · Boss 已击破"
+                : $"{_game.MapTitle} · Boss 已击破 · 选完开启入口";
         }
 
         /// <summary>重掷按钮上的剩余次数；次数用完后按钮不可点。</summary>
@@ -551,6 +578,9 @@ namespace RogueTPS.UI
 
             TextMeshProUGUI title = CreateText(_upgradePanel.transform, "选择一项增益", 56f, TextAlignmentOptions.Center);
             Place(title.rectTransform, Center, Center, Center, new Vector2(0f, 250f), new Vector2(900f, 80f));
+
+            _upgradeSubtitle = CreateText(_upgradePanel.transform, "", 26f, TextAlignmentOptions.Center);
+            Place(_upgradeSubtitle.rectTransform, Center, Center, Center, new Vector2(0f, 190f), new Vector2(900f, 36f));
 
             TextMeshProUGUI hint = CreateText(_upgradePanel.transform, "点击卡片，或按 1 / 2 / 3", 26f, TextAlignmentOptions.Center);
             Place(hint.rectTransform, Center, Center, Center, new Vector2(0f, -230f), new Vector2(900f, 40f));
