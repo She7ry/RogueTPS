@@ -22,6 +22,7 @@ namespace RogueTPS.Maps
         /// <summary>光柱与底座盘的自发光倍率（>1 会触发泛光）。</summary>
         private const float PillarGlow = 1.2f;
         private const float DiscGlow = 1.5f;
+        private const float ParticleGlow = 2f;
         private const float PillarSpinDegreesPerSecond = 15f;
         private const float DiscSpinDegreesPerSecond = 12f;
         private const float RiseDistance = 1.2f;
@@ -70,10 +71,10 @@ namespace RogueTPS.Maps
             rise.localPosition = new Vector3(0f, -RiseDistance, 0f);
 
             Material stone = CreateStoneMaterial();
-            Material discMaterial = CreateGlowMaterial(portalColor * DiscGlow, 1f, CreateRadialTexture(), false);
-            Material outerMaterial = CreateGlowMaterial(portalColor * PillarGlow, OuterPillarOpacity, CreateColumnTexture(), true);
-            Material innerMaterial = CreateGlowMaterial(portalColor * PillarGlow, InnerPillarOpacity, CreateColumnTexture(), true);
-            Material particleMaterial = CreateGlowMaterial(portalColor, 1f, CreateDotTexture(), false);
+            Material discMaterial = CreateGlowMaterial(portalColor * DiscGlow, 1f, CreateRadialTexture(), false, false);
+            Material outerMaterial = CreateGlowMaterial(portalColor * PillarGlow, OuterPillarOpacity, CreateColumnTexture(), true, false);
+            Material innerMaterial = CreateGlowMaterial(portalColor * PillarGlow, InnerPillarOpacity, CreateColumnTexture(), true, false);
+            Material particleMaterial = CreateGlowMaterial(portalColor * ParticleGlow, 1f, CreateDotTexture(), false, true);
 
             // 底座环：砂岩深色 Torus，外径 4.0 m、管径 0.25 m。入口靠距离判定，一律不加碰撞体。
             var ring = new GameObject("ExitRing");
@@ -239,10 +240,11 @@ namespace RogueTPS.Maps
 
         /// <summary>
         /// 自发光叠加材质（底座盘、光柱与粒子共用）：源色直接相加，同时按不透明度压暗背景（One / OneMinusSrcAlpha）。
-        /// 纯加法（One / One）在接近纯白的背景上等于没画，所以改成「加亮 + 遮挡」；贴图的 RGB 决定发光强度、Alpha 决定遮挡强度。
+        /// 纯加法（One / One）在接近纯白的背景上等于没画，所以底座盘和光柱用「加亮 + 遮挡」；
+        /// 粒子用纯加法：它飘在光柱里，遮挡会把光柱压出暗点。贴图的 RGB 决定发光强度、Alpha 决定遮挡强度。
         /// 属性不存在时跳过，交给渲染管线默认值。
         /// </summary>
-        private static Material CreateGlowMaterial(Color emissive, float opacity, Texture texture, bool doubleSided)
+        private static Material CreateGlowMaterial(Color emissive, float opacity, Texture texture, bool doubleSided, bool additive)
         {
             Shader shader = Shader.Find("Universal Render Pipeline/Unlit");
             if (shader == null) shader = Shader.Find("Sprites/Default");
@@ -258,10 +260,11 @@ namespace RogueTPS.Maps
             if (material.HasProperty("_Blend")) material.SetFloat("_Blend", 0f);
             if (material.HasProperty("_ZWrite")) material.SetFloat("_ZWrite", 0f);
             if (material.HasProperty("_Cull")) material.SetFloat("_Cull", doubleSided ? 0f : 2f);
+            BlendMode dst = additive ? BlendMode.One : BlendMode.OneMinusSrcAlpha;
             if (material.HasProperty("_SrcBlend")) material.SetInt("_SrcBlend", (int)BlendMode.One);
-            if (material.HasProperty("_DstBlend")) material.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
+            if (material.HasProperty("_DstBlend")) material.SetInt("_DstBlend", (int)dst);
             if (material.HasProperty("_SrcBlendAlpha")) material.SetInt("_SrcBlendAlpha", (int)BlendMode.One);
-            if (material.HasProperty("_DstBlendAlpha")) material.SetInt("_DstBlendAlpha", (int)BlendMode.OneMinusSrcAlpha);
+            if (material.HasProperty("_DstBlendAlpha")) material.SetInt("_DstBlendAlpha", (int)dst);
             material.DisableKeyword("_ALPHAPREMULTIPLY_ON");
             material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
             material.renderQueue = 3000;
