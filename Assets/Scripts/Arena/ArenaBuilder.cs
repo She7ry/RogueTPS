@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using RogueTPS.Maps;
 using UnityEngine;
 
 namespace RogueTPS.Arena
@@ -43,8 +44,26 @@ namespace RogueTPS.Arena
 
         [SerializeField] private int seed;
 
+        [Tooltip("场景主光（平行光）。留空时运行时找场景里的平行光。")]
+        [SerializeField] private Light sun;
+
         private readonly List<Bounds> _occupied = new List<Bounds>();
         private Transform _root;
+        private Light _resolvedSun;
+
+        // 场景原值快照：主题只做覆盖，重建时先回到场景原值，避免上一张图的主题残留。
+        private bool _hasDefaults;
+        private Material _defaultGroundMaterial;
+        private GameObject[] _defaultCliffPrefabs;
+        private int _defaultCliffRows;
+        private GameObject[] _defaultLandmarkPrefabs;
+        private GameObject[] _defaultBigPropPrefabs;
+        private int _defaultBigPropCount;
+        private GameObject[] _defaultCoverPrefabs;
+        private int _defaultCoverCount;
+        private GameObject[] _defaultTreePrefabs;
+        private int _defaultTreeCount;
+        private int _defaultSeed;
 
         public float HalfSize => halfSize;
         public float PlazaRadius => plazaRadius;
@@ -52,11 +71,44 @@ namespace RogueTPS.Arena
         /// <summary>当前这一局生成了多少个场景实例（地标 + 岩体 + 掩体 + 植被 + 雪崖）。</summary>
         public int SpawnedCount { get; private set; }
 
-        public void Build()
+        /// <summary>
+        /// 生成场地。theme 为空时完全走场景上的序列化字段（地图 1）；有主题时先用主题覆盖非空项，
+        /// 生成完再把环境（雾 / 环境光 / 主光 / 天空盒 / Volume）应用到 RenderSettings 和场景主光。
+        /// 布局用的种子在生成期间改全局随机数，生成完恢复，不影响玩法随机数序列。
+        /// </summary>
+        public void Build(MapTheme theme = null)
         {
+            RestoreSceneDefaults();
+            ApplyTheme(theme);
+
+            Clear();
+
+            Random.State saved = Random.state;
             Random.InitState(seed != 0 ? seed : System.Environment.TickCount);
+            Generate();
+            Random.state = saved;
+
+            ApplyEnvironment(theme);
+
+            // 新建的碰撞体要等下一次物理同步才进入物理世界。玩家在同一个 Awake 里生成，
+            // 如果不同步，第一帧可能和还没同步的地面重叠，被挤到地面下方。
+            Physics.SyncTransforms();
+        }
+
+        /// <summary>清掉上一局生成的场地内容。</summary>
+        private void Clear()
+        {
+            if (_root != null)
+            {
+                DestroyImmediate(_root.gameObject);
+                _root = null;
+            }
             _occupied.Clear();
             SpawnedCount = 0;
+        }
+
+        private void Generate()
+        {
             _root = new GameObject("Arena").transform;
             _root.SetParent(transform, false);
 
@@ -67,10 +119,121 @@ namespace RogueTPS.Arena
             Scatter(bigPropPrefabs, bigPropCount, 0.3f, 0.85f, plazaRadius + 6f, 3f, 0f);
             Scatter(coverPrefabs, coverCount, 0.15f, 0.9f, plazaRadius + 2f, 1.5f, 30f);
             Scatter(treePrefabs, treeCount, 0.55f, 0.95f, 0f, 1.0f, 0f);
+        }
 
-            // 新建的碰撞体要等下一次物理同步才进入物理世界。玩家在同一个 Awake 里生成，
-            // 如果不同步，第一帧可能和还没同步的地面重叠，被挤到地面下方。
-            Physics.SyncTransforms();
+        private void CaptureDefaults()
+        {
+            if (_hasDefaults) return;
+            _hasDefaults = true;
+
+            _defaultGroundMaterial = groundMaterial;
+            _defaultCliffPrefabs = cliffPrefabs;
+            _defaultCliffRows = cliffRows;
+            _defaultLandmarkPrefabs = landmarkPrefabs;
+            _defaultBigPropPrefabs = bigPropPrefabs;
+            _defaultBigPropCount = bigPropCount;
+            _defaultCoverPrefabs = coverPrefabs;
+            _defaultCoverCount = coverCount;
+            _defaultTreePrefabs = treePrefabs;
+            _defaultTreeCount = treeCount;
+            _defaultSeed = seed;
+        }
+
+        private void RestoreSceneDefaults()
+        {
+            CaptureDefaults();
+
+            groundMaterial = _defaultGroundMaterial;
+            cliffPrefabs = _defaultCliffPrefabs;
+            cliffRows = _defaultCliffRows;
+            landmarkPrefabs = _defaultLandmarkPrefabs;
+            bigPropPrefabs = _defaultBigPropPrefabs;
+            bigPropCount = _defaultBigPropCount;
+            coverPrefabs = _defaultCoverPrefabs;
+            coverCount = _defaultCoverCount;
+            treePrefabs = _defaultTreePrefabs;
+            treeCount = _defaultTreeCount;
+            seed = _defaultSeed;
+        }
+
+        /// <summary>把主题里非空的项覆盖到序列化字段；空项保留场景原值。布局种子总是覆盖（0 = 每局随机）。</summary>
+        private void ApplyTheme(MapTheme theme)
+        {
+            if (theme == null) return;
+
+            if (theme.groundMaterial != null) groundMaterial = theme.groundMaterial;
+            if (theme.cliffPrefabs != null && theme.cliffPrefabs.Length > 0) cliffPrefabs = theme.cliffPrefabs;
+            if (theme.cliffRows > 0) cliffRows = theme.cliffRows;
+            if (theme.landmarkPrefabs != null && theme.landmarkPrefabs.Length > 0) landmarkPrefabs = theme.landmarkPrefabs;
+            if (theme.bigPropPrefabs != null && theme.bigPropPrefabs.Length > 0) bigPropPrefabs = theme.bigPropPrefabs;
+            if (theme.bigPropCount > 0) bigPropCount = theme.bigPropCount;
+            if (theme.coverPrefabs != null && theme.coverPrefabs.Length > 0) coverPrefabs = theme.coverPrefabs;
+            if (theme.coverCount > 0) coverCount = theme.coverCount;
+            if (theme.treePrefabs != null && theme.treePrefabs.Length > 0) treePrefabs = theme.treePrefabs;
+            if (theme.treeCount > 0) treeCount = theme.treeCount;
+            seed = theme.layoutSeed;
+        }
+
+        /// <summary>
+        /// 把主题里的环境项应用到 RenderSettings、场景主光和 Global Volume。
+        /// 只有主题明确给了值的项才会动：雾要 fogEnabled，环境光和主光要强度 &gt; 0，天空盒和 Volume 要有资产。
+        /// </summary>
+        private void ApplyEnvironment(MapTheme theme)
+        {
+            if (theme == null) return;
+
+            if (theme.skyboxMaterial != null) RenderSettings.skybox = theme.skyboxMaterial;
+
+            if (theme.fogEnabled)
+            {
+                RenderSettings.fog = true;
+                RenderSettings.fogMode = theme.fogMode;
+                RenderSettings.fogColor = theme.fogColor;
+                if (theme.fogMode == FogMode.Linear)
+                {
+                    RenderSettings.fogStartDistance = theme.fogStartDistance;
+                    RenderSettings.fogEndDistance = theme.fogEndDistance;
+                }
+                else
+                {
+                    RenderSettings.fogDensity = theme.fogDensity;
+                }
+            }
+
+            if (theme.ambientIntensity > 0f)
+            {
+                RenderSettings.ambientSkyColor = theme.ambientSkyColor;
+                RenderSettings.ambientIntensity = theme.ambientIntensity;
+            }
+
+            Light light = ResolveSun();
+            if (light != null && theme.sunIntensity > 0f)
+            {
+                light.color = theme.sunColor;
+                light.intensity = theme.sunIntensity;
+                if (theme.sunEuler != Vector3.zero) light.transform.rotation = Quaternion.Euler(theme.sunEuler);
+            }
+
+            if (theme.volumeProfile != null)
+            {
+                var volume = FindObjectOfType<UnityEngine.Rendering.Volume>();
+                if (volume != null) volume.sharedProfile = theme.volumeProfile;
+            }
+        }
+
+        /// <summary>场景主光：优先用序列化字段，留空时找场景里的平行光。</summary>
+        private Light ResolveSun()
+        {
+            if (sun != null) return sun;
+            if (_resolvedSun != null) return _resolvedSun;
+
+            foreach (var candidate in FindObjectsOfType<Light>())
+            {
+                if (candidate.type != LightType.Directional) continue;
+                _resolvedSun = candidate;
+                break;
+            }
+            return _resolvedSun;
         }
 
         /// <summary>
