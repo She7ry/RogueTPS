@@ -50,12 +50,38 @@ namespace RogueTPS.Characters
         private float _flashTimer;
         private bool _flashing;
 
+        /// <summary>Awake 时预判 7 个状态名是否存在于控制器里（砂眼这类无动画对象挂空控制器）。</summary>
+        private Dictionary<string, bool> _stateCache;
+
         private void Awake()
         {
             _animator = GetComponent<Animator>();
             _renderers = GetComponentsInChildren<Renderer>(true);
             _block = new MaterialPropertyBlock();
             ShowOnlyWeapon(weaponName);
+            CacheStates();
+        }
+
+        private void CacheStates()
+        {
+            _stateCache = new Dictionary<string, bool>();
+            if (_animator == null) return;
+
+            string[] names = { idleState, runState, shootState, jumpState, hitState, punchState, deathState };
+            for (int i = 0; i < names.Length; i++)
+            {
+                if (string.IsNullOrEmpty(names[i]) || _stateCache.ContainsKey(names[i])) continue;
+                _stateCache[names[i]] = _animator.HasState(0, Animator.StringToHash(names[i]));
+            }
+        }
+
+        /// <summary>控制器里有没有这个状态。缓存里没有的状态现查一次。</summary>
+        private bool HasState(string state)
+        {
+            if (string.IsNullOrEmpty(state)) return false;
+            if (_stateCache != null && _stateCache.TryGetValue(state, out bool cached)) return cached;
+            if (_animator == null) return false;
+            return _animator.HasState(0, Animator.StringToHash(state));
         }
 
         /// <summary>
@@ -100,7 +126,7 @@ namespace RogueTPS.Characters
 
         /// <summary>
         /// 受击白闪：只在渲染器上挂 MaterialPropertyBlock 临时改 _BaseColor，
-        /// 不碰共享材质（角色材质是 FBX 内嵌资产），也不新建材质。
+        /// 不碰共享材质（角色材质是 FBX 内嵌资产），也不新建材质。对 Visual 下所有渲染器生效。
         /// </summary>
         public void PlayFlash() => PlayFlash(flashDuration);
 
@@ -199,6 +225,8 @@ namespace RogueTPS.Characters
         private void CrossFade(string state, float duration)
         {
             if (_currentState == state) return;
+            // 控制器里没有这个状态（砂眼这类无动画对象）就直接返回，不播、也不记状态。
+            if (!HasState(state)) return;
             _currentState = state;
             _animator.CrossFadeInFixedTime(state, duration);
         }

@@ -30,9 +30,14 @@ namespace RogueTPS.Enemies
         [SerializeField] private float maxKnockbackSpeed = 6f;
         [SerializeField] private float knockbackScale = 1f;
 
+        [Header("飞行（砂眼）：关闭重力并把根节点维持在生成高度，身体由 Visual 子节点抬高 hoverHeight")]
+        [SerializeField] private bool flying;
+        [SerializeField] private float hoverHeight = 1.2f;
+
         private CharacterController _controller;
         private EnemyHealth _health;
         private float _verticalVelocity;
+        private float _hoverBaseY;
         private float _attackCooldown;
         private float _avoidTimer;
         private float _avoidSide = 1f;
@@ -58,6 +63,12 @@ namespace RogueTPS.Enemies
             get => knockbackScale;
             set => knockbackScale = Mathf.Max(0f, value);
         }
+
+        /// <summary>是否飞行（砂眼）：不加重力，根节点保持在生成高度。</summary>
+        public bool Flying => flying;
+
+        /// <summary>身体离根节点的悬浮高度（米）。</summary>
+        public float HoverHeight => hoverHeight;
 
         /// <summary>是否已交给外部 AI（远程 / 自爆）接管。</summary>
         public bool HasBrain => _brain != null;
@@ -95,6 +106,19 @@ namespace RogueTPS.Enemies
 
             int playerLayer = LayerMask.NameToLayer("Player");
             if (playerLayer >= 0 && obstacleMask.value == -1) obstacleMask = obstacleMask.value & ~(1 << playerLayer);
+
+            _hoverBaseY = transform.position.y;
+            if (flying)
+            {
+                // 悬浮高度由 Visual 子节点承担：这里只保证它落在 hoverHeight 上。
+                Transform body = transform.Find("Visual");
+                if (body != null)
+                {
+                    Vector3 local = body.localPosition;
+                    local.y = hoverHeight;
+                    body.localPosition = local;
+                }
+            }
         }
 
         private void OnEnable()
@@ -119,10 +143,21 @@ namespace RogueTPS.Enemies
                 && game.PlayerHealth != null
                 && !game.PlayerHealth.IsDead;
 
-            bool grounded = _controller.isGrounded;
-            if (grounded && _verticalVelocity < 0f) _verticalVelocity = -2f;
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
-            _verticalVelocity += Gravity * dt;
+
+            bool grounded;
+            if (flying)
+            {
+                // 飞行：不加重力，根节点维持在生成高度（身体靠 Visual 子节点悬空）。
+                grounded = true;
+                _verticalVelocity = 0f;
+            }
+            else
+            {
+                grounded = _controller.isGrounded;
+                if (grounded && _verticalVelocity < 0f) _verticalVelocity = -2f;
+                _verticalVelocity += Gravity * dt;
+            }
 
             Vector3 toTarget = target != null ? target.position - transform.position : Vector3.zero;
             toTarget.y = 0f;
@@ -166,6 +201,12 @@ namespace RogueTPS.Enemies
             if (_health != null && _health.IsDead) return;
 
             _controller.Move((wish + Vector3.up * _verticalVelocity + _knockbackVelocity) * dt);
+            if (flying)
+            {
+                Vector3 position = transform.position;
+                position.y = _hoverBaseY;
+                transform.position = position;
+            }
             if (visual != null) visual.TickLocomotion(grounded, wish.magnitude, _verticalVelocity);
         }
 
