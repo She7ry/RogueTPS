@@ -60,6 +60,9 @@ namespace RogueTPS.Maps
         [Tooltip("入口颜色（光柱、粒子、点光）。默认琥珀 #FFB13B。")]
         public Color portalColor = new Color(1f, 0.694f, 0.231f, 1f);
 
+        [Tooltip("占位换色：乘到本图敌人共用预制体的材质基色上。白色 = 不染色；资产接入后换成专属预制体。")]
+        public Color enemyTint = Color.white;
+
         /// <summary>按行为类型取造型预制体；这一类没配时返回 null（调用方退到兜底数组）。</summary>
         public GameObject PrefabFor(EnemyKind kind)
         {

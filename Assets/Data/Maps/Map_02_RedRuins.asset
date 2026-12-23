@@ -1,0 +1,33 @@
+%YAML 1.1
+%TAG !u! tag:yousandi.cn,2023:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 95e86e6491dbb9f4bb6b39d84da8a64c, type: 3}
+  m_Name: Map_02_RedRuins
+  m_EditorClassIdentifier: 
+  title: "\u8D64\u7802\u5E9F\u589F"
+  bossName: "\u8D64\u7802\u5DE8\u50CF"
+  swarmPrefab: {fileID: 0}
+  heavyPrefab: {fileID: 0}
+  rangedPrefab: {fileID: 0}
+  bomberPrefab: {fileID: 0}
+  bossPrefab: {fileID: 0}
+  waveTable: {fileID: 11400000, guid: 3eeb1a257f35e9c4294d6cb13ce91ce9, type: 2}
+  waves: 5
+  healthMultiplier: 1
+  damageMultiplier: 1
+  healOnEnter: 0.3
+  bossSummonOnHalfHealth: 1
+  theme: {fileID: 11400000, guid: ec06c0c772760d844a185bb9f021e404, type: 2}
+  playerSpawn: {x: 0, y: 0.1, z: 0}
+  exitPosition: {x: 0, y: 0, z: 0}
+  exitPrefab: {fileID: 0}
+  portalColor: {r: 1, g: 0.69411767, b: 0.23137255, a: 1}
+  enemyTint: {r: 0.7019608, g: 0.1254902, b: 0.16470589, a: 1}

@@ -217,7 +217,7 @@ MonoBehaviour:
   rerollsPerRun: 3
   maps:
   - {fileID: 0}
-  - {fileID: 0}
+  - {fileID: 11400000, guid: bf5a0192e2243c24b9ed4a14e1e9b1b7, type: 2}
 --- !u!114 &1063511324
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -294,6 +294,7 @@ MonoBehaviour:
   - {fileID: 8256764540942888137, guid: e85eef83caba6954fa096a8e778b39da, type: 3}
   treeCount: 45
   seed: 0
+  sun: {fileID: 0}
 --- !u!4 &1063511327
 Transform:
   m_ObjectHideFlags: 0

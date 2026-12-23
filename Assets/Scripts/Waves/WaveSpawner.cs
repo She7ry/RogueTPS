@@ -318,6 +318,13 @@ namespace RogueTPS.Waves
             if (tag == null) tag = go.AddComponent<EnemyTag>();
             tag.Initialize(kind, wave);
 
+            // 占位换色：地图配了 enemyTint 时给共用预制体染色（白色 = 不染色）。
+            if (_map != null)
+            {
+                var visual = go.GetComponent<RogueTPS.Characters.CharacterVisual>();
+                if (visual != null) visual.SetTint(_map.enemyTint);
+            }
+
             var health = go.GetComponent<EnemyHealth>();
             if (health != null)
             {

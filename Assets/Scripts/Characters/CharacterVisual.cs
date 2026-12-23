@@ -34,6 +34,9 @@ namespace RogueTPS.Characters
         [SerializeField] private float flashDuration = 0.1f;
         [SerializeField] private Color flashColor = Color.white;
 
+        [Tooltip("占位换色：乘到渲染器材质的 _BaseColor 上。白色 = 不染色。")]
+        [SerializeField] private Color tint = Color.white;
+
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
 
         private Animator _animator;
@@ -43,6 +46,7 @@ namespace RogueTPS.Characters
 
         private Renderer[] _renderers;
         private MaterialPropertyBlock _block;
+        private MaterialPropertyBlock _tintBlock;
         private float _flashTimer;
         private bool _flashing;
 
@@ -52,6 +56,46 @@ namespace RogueTPS.Characters
             _renderers = GetComponentsInChildren<Renderer>(true);
             _block = new MaterialPropertyBlock();
             ShowOnlyWeapon(weaponName);
+        }
+
+        /// <summary>
+        /// 占位换色：把每个渲染器各材质的 _BaseColor 乘以 tint 后常驻写进属性块（不改共享材质）。
+        /// 白色等于不染色；受击白闪结束后会恢复染色。
+        /// </summary>
+        public void SetTint(Color value)
+        {
+            tint = value;
+            ApplyTint();
+        }
+
+        private void ApplyTint()
+        {
+            if (_renderers == null) return;
+
+            bool useTint = !Mathf.Approximately(tint.r, 1f) || !Mathf.Approximately(tint.g, 1f) || !Mathf.Approximately(tint.b, 1f);
+            for (int i = 0; i < _renderers.Length; i++)
+            {
+                Renderer renderer = _renderers[i];
+                if (renderer == null) continue;
+
+                if (!useTint)
+                {
+                    renderer.SetPropertyBlock(null);
+                    continue;
+                }
+
+                Material[] materials = renderer.sharedMaterials;
+                for (int index = 0; index < materials.Length; index++)
+                {
+                    Material material = materials[index];
+                    if (material == null || !material.HasProperty(BaseColorId)) continue;
+
+                    if (_tintBlock == null) _tintBlock = new MaterialPropertyBlock();
+                    Color baseColor = material.GetColor(BaseColorId);
+                    _tintBlock.SetColor(BaseColorId, new Color(baseColor.r * tint.r, baseColor.g * tint.g, baseColor.b * tint.b, baseColor.a));
+                    renderer.SetPropertyBlock(_tintBlock, index);
+                }
+            }
         }
 
         /// <summary>
@@ -83,7 +127,7 @@ namespace RogueTPS.Characters
             ClearFlash();
         }
 
-        /// <summary>清掉属性块，渲染器回到共享材质自己的颜色。</summary>
+        /// <summary>清掉属性块，渲染器回到共享材质自己的颜色（有占位染色时恢复染色）。</summary>
         private void ClearFlash()
         {
             _flashing = false;
@@ -93,6 +137,7 @@ namespace RogueTPS.Characters
                 Renderer renderer = _renderers[i];
                 if (renderer != null) renderer.SetPropertyBlock(null);
             }
+            ApplyTint();
         }
 
         /// <summary>预制体里有没有这把枪的模型。</summary>
