@@ -129,6 +129,12 @@ namespace RogueTPS.Enemies
             return toWaypoint.sqrMagnitude > 0.01f ? toWaypoint.normalized : fallback;
         }
 
+        /// <summary>
+        /// 活动范围（设了就把每帧移动后的水平位置钳回盒内）：Boss 波在玩家进房前被关在 Boss 房里，
+        /// 玩家进门后由 BossRoomGate 置空，Boss 开始自由追击。
+        /// </summary>
+        public Bounds? LeashBounds { get; set; }
+
         /// <summary>当前击退速度（米/秒）。</summary>
         public Vector3 KnockbackVelocity => _knockbackVelocity;
 
@@ -252,7 +258,34 @@ namespace RogueTPS.Enemies
                 position.y = _hoverBaseY;
                 transform.position = position;
             }
+            if (LeashBounds.HasValue) ClampToLeash(LeashBounds.Value);
             if (visual != null) visual.TickLocomotion(grounded, wish.magnitude, _verticalVelocity);
+        }
+
+        /// <summary>把水平位置钳进活动范围（留出角色控制器半径，身体不穿出房间）。</summary>
+        private void ClampToLeash(Bounds leash)
+        {
+            float radius = _controller != null ? _controller.radius : 0f;
+            float minX = leash.min.x + radius;
+            float maxX = leash.max.x - radius;
+            float minZ = leash.min.z + radius;
+            float maxZ = leash.max.z - radius;
+            if (minX > maxX)
+            {
+                minX = leash.center.x;
+                maxX = leash.center.x;
+            }
+            if (minZ > maxZ)
+            {
+                minZ = leash.center.z;
+                maxZ = leash.center.z;
+            }
+
+            Vector3 position = transform.position;
+            float x = Mathf.Clamp(position.x, minX, maxX);
+            float z = Mathf.Clamp(position.z, minZ, maxZ);
+            if (Mathf.Abs(x - position.x) < 0.0001f && Mathf.Abs(z - position.z) < 0.0001f) return;
+            transform.position = new Vector3(x, position.y, z);
         }
 
         private void DealDamage()

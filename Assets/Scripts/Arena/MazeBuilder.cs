@@ -6,24 +6,25 @@ using UnityEngine;
 namespace RogueTPS.Arena
 {
     /// <summary>
-    /// 运行时生成迷宫场地（第 3 章「幽影回廊」等）：奇数网格递归回溯生成走廊，按 braidRatio 打通死胡同形成环路，
-    /// 挖出出生房、Boss 房和若干战斗房间，再用按行 / 列合并的 Cube 搭墙体、地面、房间地板与墙顶霓虹描边。
+    /// 运行时生成林地迷宫（第 3 章「幽影林苑」等）：先用递归回溯在逻辑格上生成走廊，按 braidRatio 打通死胡同形成环路，
+    /// 挖出出生房、Boss 房和若干战斗房间，再按 corridorWidth 放大成物理格（走廊净宽 = corridorWidth × cellSize）。
+    /// 墙格不生成可见 Cube，只生成按行 / 列合并后的隐形 BoxCollider，并用自然植被铺满整格；
+    /// 房间铺薄地板、外沿摆装饰；Boss 房入口挂 BossRoomGate，玩家进房时封门。
     /// 全部几何挂在 ArenaBuilder 下的 "Maze" 根节点；完成后登记 MazeGrid.Current 并应用地图主题的环境。
     /// 生成用独立的 System.Random，不碰 UnityEngine.Random 的全局状态，避免影响玩法随机序列。
     /// </summary>
     public static class MazeBuilder
     {
-        private const float WallTrimThickness = 0.16f;
-        private const float WallTrimHeight = 0.14f;
-        private const float WallTrimOverhang = 0.04f;
         private const float RoomFloorThickness = 0.06f;
         private const float RoomFloorTop = 0.025f;
         private const float PropJitter = 1f;
         private const float PropSpacing = 0.8f;
         private const float PropRoomMargin = 0.4f;
         private const float ClearSpawnRadius = 2.5f;
+        private const float WallPropJitter = 0.3f;
+        private const float WallEdgeOffset = 0.34f;
 
-        /// <summary>矩形房间的格子范围（含端点）。</summary>
+        /// <summary>矩形房间的格子范围（含端点）；逻辑格和物理格都用它表示。</summary>
         private struct RoomRect
         {
             public readonly int X;
@@ -55,7 +56,7 @@ namespace RogueTPS.Arena
 
         /// <summary>
         /// 生成整座迷宫并登记为当前迷宫。layout 为空时退回 MazeLayout 的代码默认参数。
-        /// playerSpawn 是出生房里的玩家出生点；exitPosition 是 Boss 房里的入口位置（离出生点最远的路面格）。
+        /// playerSpawn 是出生房中心；exitPosition 是 Boss 房内离入口最远一格的中心（Boss 房不存在时退到出生点）。
         /// </summary>
         public static MazeGrid Build(ArenaBuilder arena, MazeLayout layout, MapTheme theme, out Vector3 playerSpawn, out Vector3 exitPosition)
         {
@@ -69,6 +70,7 @@ namespace RogueTPS.Arena
             int rows = Mathf.Max(3, layout.rows);
             if ((columns & 1) == 0) columns--;
             if ((rows & 1) == 0) rows--;
+            int corridorWidth = Mathf.Max(1, layout.corridorWidth);
             float cellSize = Mathf.Max(0.5f, layout.cellSize);
             float wallHeight = Mathf.Max(0.5f, layout.wallHeight);
 
@@ -80,47 +82,45 @@ namespace RogueTPS.Arena
             CarveMaze(open, columns, rows, rng);
             BraidDeadEnds(open, columns, rows, layout.braidRatio, rng);
 
-            // 出生房：放在内圈四角之一，出生格就是房间的角格，玩家背后和侧面都是墙，只需要守一个方向。
+            // 出生房：放在内圈四角之一，玩家背后和侧面都是墙，只需要守一个方向。
             int left = 1;
             int right = columns - 2;
             int bottom = 1;
             int top = rows - 2;
             int cornerX = rng.Next(2) == 0 ? left : right;
             int cornerZ = rng.Next(2) == 0 ? bottom : top;
-            Vector2Int startCell = new Vector2Int(cornerX, cornerZ);
+            Vector2Int startLogical = new Vector2Int(cornerX, cornerZ);
 
             int interiorLimit = Mathf.Max(1, Mathf.Min(columns - 2, rows - 2));
             int roomMin = Mathf.Clamp(layout.roomMinCells, 1, interiorLimit);
             int roomMax = Mathf.Clamp(layout.roomMaxCells, roomMin, interiorLimit);
             int roomTarget = Mathf.Max(2, layout.roomCount);
+            int startSide = Mathf.Clamp(layout.startRoomCells, 1, interiorLimit);
 
             var rooms = new List<RoomRect>(roomTarget);
-            int startWidth = rng.Next(roomMin, roomMax + 1);
-            int startHeight = rng.Next(roomMin, roomMax + 1);
-            int startX = cornerX == left ? 1 : columns - 1 - startWidth;
-            int startZ = cornerZ == bottom ? 1 : rows - 1 - startHeight;
-            startX = Mathf.Clamp(startX, 1, columns - 1 - startWidth);
-            startZ = Mathf.Clamp(startZ, 1, rows - 1 - startHeight);
-            var startRoom = new RoomRect(startX, startZ, startWidth, startHeight);
+            int startX = cornerX == left ? 1 : columns - 1 - startSide;
+            int startZ = cornerZ == bottom ? 1 : rows - 1 - startSide;
+            startX = Mathf.Clamp(startX, 1, columns - 1 - startSide);
+            startZ = Mathf.Clamp(startZ, 1, rows - 1 - startSide);
+            var startRoom = new RoomRect(startX, startZ, startSide, startSide);
             CarveRoom(open, room, columns, startRoom);
             rooms.Add(startRoom);
 
-            // 入口：从出生格出发 BFS 最远的路面格，再把它所在区域挖成 Boss 房（保证入口在一个开阔房间里）。
-            Vector2Int exitCell = FindFarthestCell(open, columns, rows, startCell);
+            // Boss 房：从出生格出发 BFS 最远的路面格，在它周围挖出 bossRoomCells 大小的房间。
+            Vector2Int farCell = FindFarthestCell(open, columns, rows, startLogical);
+            int bossSide = Mathf.Clamp(layout.bossRoomCells, 1, interiorLimit);
             RoomRect bossRoom;
-            if (!TryPlaceRoomAround(exitCell, rooms, rng, roomMin, roomMax, columns, rows, out bossRoom))
+            if (!TryPlaceRoomAround(farCell, rooms, rng, bossSide, bossSide, columns, rows, out bossRoom))
             {
-                // 兜底：用最小尺寸包住出口，即使和已有房间重叠也要保证出口在房间里。
-                int width = roomMin;
-                int height = roomMin;
-                int x0 = Mathf.Clamp(exitCell.x - (width - 1) / 2, 1, columns - 1 - width);
-                int z0 = Mathf.Clamp(exitCell.y - (height - 1) / 2, 1, rows - 1 - height);
-                bossRoom = new RoomRect(x0, z0, width, height);
+                // 兜底：用固定尺寸包住最远格，保证 Boss 房一定存在。
+                int x0 = Mathf.Clamp(farCell.x - (bossSide - 1) / 2, 1, columns - 1 - bossSide);
+                int z0 = Mathf.Clamp(farCell.y - (bossSide - 1) / 2, 1, rows - 1 - bossSide);
+                bossRoom = new RoomRect(x0, z0, bossSide, bossSide);
             }
             CarveRoom(open, room, columns, bossRoom);
             rooms.Add(bossRoom);
 
-            // 其余房间优先落在死胡同和交叉口上，挑开阔路口当战斗区；先试这些点，放不下再从普通路面格里找。
+            // 其余战斗房间优先落在死胡同和交叉口上，挑开阔路口当战斗区；先试这些点，放不下再从普通路面格里找。
             if (rooms.Count < roomTarget)
             {
                 var preferred = new List<Vector2Int>();
@@ -142,41 +142,81 @@ namespace RogueTPS.Arena
                 PlaceExtraRooms(fallback, open, room, rooms, roomTarget, rng, roomMin, roomMax, columns, rows);
             }
 
-            Vector3 origin = new Vector3(-(columns - 1) * cellSize * 0.5f, 0f, -(rows - 1) * cellSize * 0.5f);
-            var grid = new MazeGrid(columns, rows, cellSize, origin, startCell, exitCell);
-            for (int cz = 0; cz < rows; cz++)
+            // 逻辑格 → 物理格：逻辑格占 corridorWidth × corridorWidth，逻辑墙厚 1 物理格，外圈再包 1 物理格。
+            int physColumns = columns * corridorWidth + (columns - 1) + 2;
+            int physRows = rows * corridorWidth + (rows - 1) + 2;
+            bool[] physOpen = new bool[physColumns * physRows];
+            ExpandToPhysical(open, columns, rows, corridorWidth, physOpen, physColumns, physRows);
+
+            var physRooms = new List<RoomRect>(rooms.Count);
+            for (int i = 0; i < rooms.Count; i++) physRooms.Add(ToPhysicalRoom(rooms[i], corridorWidth));
+
+            Vector3 origin = new Vector3(-(physColumns - 1) * cellSize * 0.5f, 0f, -(physRows - 1) * cellSize * 0.5f);
+            RoomRect startRect = physRooms[0];
+            RoomRect bossRect = physRooms[1];
+            Vector2Int startCell = new Vector2Int(startRect.X + startRect.Width / 2, startRect.Z + startRect.Height / 2);
+            // 兜底：出生格万一落在封闭格（几何规则变动或极端布局），改用出生房里离中心最近的路面格，玩家绝不能出生在墙里。
+            if (!physOpen[startCell.x + startCell.y * physColumns])
             {
-                for (int cx = 0; cx < columns; cx++)
+                startCell = NearestOpenInRect(physOpen, physColumns, physRows, startRect, startCell);
+            }
+            Vector2Int exitCell = FindBossExitCell(physOpen, physColumns, physRows, bossRect, startCell);
+            List<Vector2Int> entrances = CollectBossEntrances(physOpen, physColumns, physRows, bossRect);
+
+            var grid = new MazeGrid(physColumns, physRows, cellSize, origin, startCell, exitCell);
+            grid.WallHeight = wallHeight;
+            for (int cz = 0; cz < physRows; cz++)
+            {
+                for (int cx = 0; cx < physColumns; cx++)
                 {
-                    int index = cx + cz * columns;
-                    if (!open[index]) continue;
-                    grid.SetWalkable(cx, cz, true);
-                    if (room[index]) grid.SetRoom(cx, cz);
+                    if (physOpen[cx + cz * physColumns]) grid.SetWalkable(cx, cz, true);
                 }
             }
+            for (int i = 0; i < physRooms.Count; i++)
+            {
+                RoomRect rect = physRooms[i];
+                for (int cz = rect.Z; cz <= rect.MaxZ; cz++)
+                {
+                    for (int cx = rect.X; cx <= rect.MaxX; cx++)
+                    {
+                        if (physOpen[cx + cz * physColumns]) grid.SetRoom(cx, cz);
+                    }
+                }
+            }
+            grid.SetBossRoom(new RectInt(bossRect.X, bossRect.Z, bossRect.Width, bossRect.Height));
+            for (int i = 0; i < entrances.Count; i++) grid.AddBossEntrance(entrances[i]);
             grid.Recount();
 
             var rootGo = new GameObject("Maze");
             rootGo.transform.SetParent(arena.transform, false);
             Transform root = rootGo.transform;
 
-            Material wallMaterial = CreateLitMaterial(layout.wallColor, 0.25f, 0.05f);
-            Material floorMaterial = CreateLitMaterial(layout.floorColor, 0.15f, 0f);
-            Material roomFloorMaterial = CreateLitMaterial(layout.roomFloorColor, 0.2f, 0f);
-            Material trimMaterial = CreateTrimMaterial(layout.wallTrimColor, layout.wallTrimEmission);
+            Material groundMaterial = layout.groundMaterial != null
+                ? layout.groundMaterial
+                : CreateLitMaterial(layout.groundColor, 0.15f, 0f);
+            Material roomFloorMaterial = layout.roomFloorMaterial != null
+                ? layout.roomFloorMaterial
+                : CreateLitMaterial(layout.roomFloorColor, 0.2f, 0f);
 
-            BuildGround(root, columns, rows, cellSize, floorMaterial);
-            BuildRoomFloors(root, rooms, cellSize, origin, roomFloorMaterial);
-            BuildWalls(root, open, columns, rows, cellSize, origin, wallHeight, wallMaterial);
-            BuildWallTrims(root, open, columns, rows, cellSize, origin, wallHeight, trimMaterial);
-            BuildRoomProps(root, layout, rooms, open, columns, rows, cellSize, origin, rng, startCell, exitCell);
+            BuildGround(root, physColumns, physRows, cellSize, groundMaterial);
+            BuildRoomFloors(root, physRooms, cellSize, origin, roomFloorMaterial);
+            BuildWallColliders(root, physOpen, physColumns, physRows, cellSize, origin, wallHeight);
+            BuildWallProps(root, layout, physOpen, physColumns, physRows, cellSize, origin, rng);
+
+            // 出生点取出生格（房间中心格；中心格不可走时已退到最近的路面格），而不是房间的几何中心。
+            Vector3 startWorld = grid.CellToWorld(startCell);
+            Vector3 exitWorld = grid.CellToWorld(exitCell);
+            BuildRoomProps(root, layout, physRooms, physOpen, physColumns, physRows, cellSize, origin, rng, startWorld, exitWorld);
+
+            var gate = rootGo.AddComponent<BossRoomGate>();
+            gate.Bind(layout, grid);
 
             arena.ApplyEnvironment(theme);
             Physics.SyncTransforms();
             MazeGrid.Register(grid);
 
-            playerSpawn = grid.CellToWorld(startCell) + Vector3.up * 0.1f;
-            exitPosition = grid.CellToWorld(exitCell);
+            playerSpawn = startWorld + Vector3.up * 0.1f;
+            exitPosition = exitWorld;
             return grid;
         }
 
@@ -310,7 +350,7 @@ namespace RogueTPS.Arena
             }
         }
 
-        /// <summary>从 start 出发 BFS，返回距离最远的路面格（并列时取先遇到的，保证同一种子结果稳定）。</summary>
+        /// <summary>从 start 出发 BFS，返回距离最远的逻辑格（并列时取先遇到的，保证同一种子结果稳定）。</summary>
         private static Vector2Int FindFarthestCell(bool[] open, int columns, int rows, Vector2Int start)
         {
             int total = columns * rows;
@@ -403,9 +443,170 @@ namespace RogueTPS.Arena
             }
         }
 
+        /// <summary>逻辑格坐标 l 的物理块起点：外圈 1 格 + 前面每个逻辑格占 (corridorWidth + 1) 格。</summary>
+        private static int PhysStart(int logical, int corridorWidth)
+        {
+            return 1 + logical * (corridorWidth + 1);
+        }
+
+        /// <summary>把逻辑迷宫放大到物理格：逻辑格占 corridorWidth 见方，相邻两个通着的逻辑格之间的分隔带打通。</summary>
+        private static void ExpandToPhysical(bool[] open, int columns, int rows, int corridorWidth, bool[] physOpen, int physColumns, int physRows)
+        {
+            for (int lz = 0; lz < rows; lz++)
+            {
+                for (int lx = 0; lx < columns; lx++)
+                {
+                    if (!open[lx + lz * columns]) continue;
+                    int px0 = PhysStart(lx, corridorWidth);
+                    int pz0 = PhysStart(lz, corridorWidth);
+                    for (int dz = 0; dz < corridorWidth; dz++)
+                    {
+                        for (int dx = 0; dx < corridorWidth; dx++)
+                        {
+                            int px = px0 + dx;
+                            int pz = pz0 + dz;
+                            if (px < physColumns && pz < physRows) physOpen[px + pz * physColumns] = true;
+                        }
+                    }
+                    bool rightOpen = lx + 1 < columns && open[(lx + 1) + lz * columns];
+                    bool downOpen = lz + 1 < rows && open[lx + (lz + 1) * columns];
+                    if (rightOpen)
+                    {
+                        int sepX = px0 + corridorWidth;
+                        for (int dz = 0; dz < corridorWidth; dz++)
+                        {
+                            int pz = pz0 + dz;
+                            if (sepX < physColumns && pz < physRows) physOpen[sepX + pz * physColumns] = true;
+                        }
+                    }
+                    if (downOpen)
+                    {
+                        int sepZ = pz0 + corridorWidth;
+                        for (int dx = 0; dx < corridorWidth; dx++)
+                        {
+                            int px = px0 + dx;
+                            if (px < physColumns && sepZ < physRows) physOpen[px + sepZ * physColumns] = true;
+                        }
+                    }
+
+                    // 两条隔墙的交叉格（四个逻辑格共用的那个角）也要跟着打开：房间内部两条隔墙都通时，
+                    // 只开各自的那一段会在交叉处留下一根墙柱——出生点正好落在房间正中，会被它顶穿地面。
+                    if (rightOpen && downOpen && open[(lx + 1) + (lz + 1) * columns])
+                    {
+                        int crossX = px0 + corridorWidth;
+                        int crossZ = pz0 + corridorWidth;
+                        if (crossX < physColumns && crossZ < physRows) physOpen[crossX + crossZ * physColumns] = true;
+                    }
+                }
+            }
+        }
+
+        private static RoomRect ToPhysicalRoom(RoomRect logical, int corridorWidth)
+        {
+            int x = PhysStart(logical.X, corridorWidth);
+            int z = PhysStart(logical.Z, corridorWidth);
+            int maxX = PhysStart(logical.MaxX, corridorWidth) + corridorWidth - 1;
+            int maxZ = PhysStart(logical.MaxZ, corridorWidth) + corridorWidth - 1;
+            return new RoomRect(x, z, maxX - x + 1, maxZ - z + 1);
+        }
+
+        /// <summary>
+        /// Boss 房内离入口最远的物理格：从出生格做整张图的 BFS，在 Boss 房范围内取距离最大的格。
+        /// 距离沿真实走廊计算，等价于从玩家走来的入口进房后跑得最远的位置。
+        /// </summary>
+        private static Vector2Int FindBossExitCell(bool[] physOpen, int physColumns, int physRows, RoomRect boss, Vector2Int startCell)
+        {
+            int total = physColumns * physRows;
+            int[] distance = new int[total];
+            for (int i = 0; i < total; i++) distance[i] = -1;
+
+            var queue = new Queue<int>();
+            int startIndex = startCell.x + startCell.y * physColumns;
+            if (startIndex >= 0 && startIndex < total && physOpen[startIndex])
+            {
+                distance[startIndex] = 0;
+                queue.Enqueue(startIndex);
+            }
+            int bestX = boss.X + boss.Width / 2;
+            int bestZ = boss.Z + boss.Height / 2;
+            int bestDistance = -1;
+            while (queue.Count > 0)
+            {
+                int current = queue.Dequeue();
+                int cx = current % physColumns;
+                int cz = current / physColumns;
+                int d = distance[current];
+                if (boss.Contains(cx, cz) && d > bestDistance)
+                {
+                    bestDistance = d;
+                    bestX = cx;
+                    bestZ = cz;
+                }
+                EnqueueOpen(physOpen, physColumns, physRows, cx + 1, cz, d + 1, distance, queue);
+                EnqueueOpen(physOpen, physColumns, physRows, cx - 1, cz, d + 1, distance, queue);
+                EnqueueOpen(physOpen, physColumns, physRows, cx, cz + 1, d + 1, distance, queue);
+                EnqueueOpen(physOpen, physColumns, physRows, cx, cz - 1, d + 1, distance, queue);
+            }
+            return new Vector2Int(bestX, bestZ);
+        }
+
+        /// <summary>Boss 房边界外第一圈路面格：玩家进房时每个入口格摆一扇荆棘门。</summary>
+        private static List<Vector2Int> CollectBossEntrances(bool[] physOpen, int physColumns, int physRows, RoomRect boss)
+        {
+            var entrances = new List<Vector2Int>(8);
+            for (int cz = boss.Z; cz <= boss.MaxZ; cz++)
+            {
+                for (int cx = boss.X; cx <= boss.MaxX; cx++)
+                {
+                    TryAddEntrance(physOpen, physColumns, physRows, boss, cx + 1, cz, entrances);
+                    TryAddEntrance(physOpen, physColumns, physRows, boss, cx - 1, cz, entrances);
+                    TryAddEntrance(physOpen, physColumns, physRows, boss, cx, cz + 1, entrances);
+                    TryAddEntrance(physOpen, physColumns, physRows, boss, cx, cz - 1, entrances);
+                }
+            }
+            return entrances;
+        }
+
+        private static void TryAddEntrance(bool[] physOpen, int physColumns, int physRows, RoomRect boss, int nx, int nz, List<Vector2Int> entrances)
+        {
+            if (nx < 0 || nx >= physColumns || nz < 0 || nz >= physRows) return;
+            if (boss.Contains(nx, nz)) return;
+            if (!physOpen[nx + nz * physColumns]) return;
+            var cell = new Vector2Int(nx, nz);
+            if (entrances.Contains(cell)) return;
+            entrances.Add(cell);
+        }
+
         private static Vector3 CellCenter(float cx, float cz, float cellSize, Vector3 origin)
         {
             return new Vector3(origin.x + cx * cellSize, 0f, origin.z + cz * cellSize);
+        }
+
+        private static Vector3 RoomCenterWorld(RoomRect rect, float cellSize, Vector3 origin)
+        {
+            float cx = rect.X + (rect.Width - 1) * 0.5f;
+            float cz = rect.Z + (rect.Height - 1) * 0.5f;
+            return new Vector3(origin.x + cx * cellSize, 0f, origin.z + cz * cellSize);
+        }
+
+        /// <summary>矩形范围内离 refCell 最近的路面格；整个矩形都是墙时原样返回 refCell。</summary>
+        private static Vector2Int NearestOpenInRect(bool[] open, int columns, int rows, RoomRect rect, Vector2Int refCell)
+        {
+            Vector2Int best = refCell;
+            int bestDistance = int.MaxValue;
+            for (int cz = rect.Z; cz <= rect.MaxZ; cz++)
+            {
+                for (int cx = rect.X; cx <= rect.MaxX; cx++)
+                {
+                    if (cx < 0 || cx >= columns || cz < 0 || cz >= rows) continue;
+                    if (!open[cx + cz * columns]) continue;
+                    int distance = (cx - refCell.x) * (cx - refCell.x) + (cz - refCell.y) * (cz - refCell.y);
+                    if (distance >= bestDistance) continue;
+                    bestDistance = distance;
+                    best = new Vector2Int(cx, cz);
+                }
+            }
+            return best;
         }
 
         private static void BuildGround(Transform root, int columns, int rows, float cellSize, Material material)
@@ -420,18 +621,18 @@ namespace RogueTPS.Arena
             for (int i = 0; i < rooms.Count; i++)
             {
                 RoomRect rect = rooms[i];
-                float centerX = origin.x + (rect.X + (rect.Width - 1) * 0.5f) * cellSize;
-                float centerZ = origin.z + (rect.Z + (rect.Height - 1) * 0.5f) * cellSize;
-                CreateBox("RoomFloor", root, new Vector3(centerX, y, centerZ),
+                Vector3 center = RoomCenterWorld(rect, cellSize, origin);
+                center.y = y;
+                CreateBox("RoomFloor", root, center,
                     new Vector3(rect.Width * cellSize, RoomFloorThickness, rect.Height * cellSize), material, false);
             }
         }
 
         /// <summary>
-        /// 墙格先按行合并成横向长条，剩下的孤立格再按列合并成竖向长条，减少 Cube 与 drawcall。
-        /// 每个 Cube 自带 BoxCollider，整张迷宫的碰撞体和视觉一一对应。
+        /// 墙格只生成碰撞体、不生成可见几何：按行合并成横向长条，剩下的孤立格再按列合并成竖向长条。
+        /// 碰撞高度 wallHeight，和自然植被一起把走廊围出来。
         /// </summary>
-        private static void BuildWalls(Transform root, bool[] open, int columns, int rows, float cellSize, Vector3 origin, float wallHeight, Material material)
+        private static void BuildWallColliders(Transform root, bool[] open, int columns, int rows, float cellSize, Vector3 origin, float wallHeight)
         {
             int count = columns * rows;
             bool[] used = new bool[count];
@@ -456,7 +657,7 @@ namespace RogueTPS.Arena
                     for (int x = start; x < cx; x++) used[x + cz * columns] = true;
                     Vector3 center = CellCenter(start + (length - 1) * 0.5f, cz, cellSize, origin);
                     center.y = y;
-                    CreateBox("Wall", root, center, new Vector3(length * cellSize, wallHeight, cellSize), material, true);
+                    CreateInvisibleCollider("WallCollider", root, center, new Vector3(length * cellSize, wallHeight, cellSize));
                 }
             }
 
@@ -477,118 +678,218 @@ namespace RogueTPS.Arena
                     for (int z = start; z < cz; z++) used[cx + z * columns] = true;
                     Vector3 center = CellCenter(cx, start + (length - 1) * 0.5f, cellSize, origin);
                     center.y = y;
-                    CreateBox("Wall", root, center, new Vector3(cellSize, wallHeight, length * cellSize), material, true);
+                    CreateInvisibleCollider("WallCollider", root, center, new Vector3(cellSize, wallHeight, length * cellSize));
                 }
             }
         }
 
         /// <summary>
-        /// 墙顶霓虹描边：只在墙格贴着路面的那一侧加细长条，并按连续边合并。
-        /// 南北向的边沿 X 合并，东西向的边沿 Z 合并。
+        /// 自然墙体：每个墙格按 wallPropsPerCell 摆墙内自然物（树 / 岩石 / 灌木），格内抖动、随机朝向、随机缩放、按包围盒落地；
+        /// 贴着路面的墙格再朝路面一侧摆 1 个矮灌木 / 发光植物。墙预制体为空时用代码兜底的树。
         /// </summary>
-        private static void BuildWallTrims(Transform root, bool[] open, int columns, int rows, float cellSize, Vector3 origin, float wallHeight, Material material)
+        private static void BuildWallProps(Transform root, MazeLayout layout, bool[] open, int columns, int rows, float cellSize, Vector3 origin, System.Random rng)
         {
-            float y = wallHeight + WallTrimHeight * 0.5f - 0.02f;
-            // 描边条骑在墙顶外沿并略微探出墙面，站在走廊里能看到一条连续的霓虹线；高度在 5 m 以上不参与碰撞。
-            float offset = cellSize * 0.5f + WallTrimOverhang - WallTrimThickness * 0.5f;
+            GameObject[] wallPrefabs = layout.wallPrefabs;
+            bool useFallback = wallPrefabs == null || wallPrefabs.Length == 0;
+            GameObject fallbackTree = useFallback ? CreateFallbackTree(root) : null;
+            GameObject[] edgePrefabs = layout.wallEdgePrefabs;
+            bool hasEdge = edgePrefabs != null && edgePrefabs.Length > 0;
+
+            float amount = Mathf.Max(0f, layout.wallPropsPerCell);
+            int baseCount = Mathf.FloorToInt(amount);
+            float fraction = amount - baseCount;
+            Vector2 scaleRange = layout.wallPropScaleRange;
+            if (scaleRange.y < scaleRange.x)
+            {
+                float swap = scaleRange.x;
+                scaleRange.x = scaleRange.y;
+                scaleRange.y = swap;
+            }
+            scaleRange.x = Mathf.Max(0.05f, scaleRange.x);
+            scaleRange.y = Mathf.Max(scaleRange.x, scaleRange.y);
 
             for (int cz = 0; cz < rows; cz++)
             {
-                int cx = 0;
-                while (cx < columns)
+                for (int cx = 0; cx < columns; cx++)
                 {
-                    if (!HasTrimNeighbor(open, columns, rows, cx, cz, 0, 1))
-                    {
-                        cx++;
-                        continue;
-                    }
-                    int start = cx;
-                    while (cx < columns && HasTrimNeighbor(open, columns, rows, cx, cz, 0, 1)) cx++;
-                    int length = cx - start;
-                    Vector3 center = CellCenter(start + (length - 1) * 0.5f, cz, cellSize, origin);
-                    center.y = y;
-                    center.z += offset;
-                    CreateBox("WallTrim", root, center, new Vector3(length * cellSize, WallTrimHeight, WallTrimThickness), material, false);
-                }
+                    if (open[cx + cz * columns]) continue;
+                    Vector3 cellCenter = CellCenter(cx, cz, cellSize, origin);
+                    int propCount = baseCount;
+                    if (fraction > 0f && rng.NextDouble() < fraction) propCount++;
 
-                cx = 0;
-                while (cx < columns)
-                {
-                    if (!HasTrimNeighbor(open, columns, rows, cx, cz, 0, -1))
+                    for (int i = 0; i < propCount; i++)
                     {
-                        cx++;
-                        continue;
+                        GameObject prefab = useFallback ? fallbackTree : PickPrefab(wallPrefabs, rng);
+                        if (prefab == null) prefab = fallbackTree;
+                        if (prefab == null) continue;
+
+                        float jitterX = (float)(rng.NextDouble() * 2.0 - 1.0) * WallPropJitter * cellSize;
+                        float jitterZ = (float)(rng.NextDouble() * 2.0 - 1.0) * WallPropJitter * cellSize;
+                        Vector3 position = new Vector3(cellCenter.x + jitterX, 0f, cellCenter.z + jitterZ);
+                        float scale = Mathf.Lerp(scaleRange.x, scaleRange.y, (float)rng.NextDouble());
+                        PlaceGroundedProp(prefab, root, position, scale, (float)(rng.NextDouble() * 360.0));
                     }
-                    int start = cx;
-                    while (cx < columns && HasTrimNeighbor(open, columns, rows, cx, cz, 0, -1)) cx++;
-                    int length = cx - start;
-                    Vector3 center = CellCenter(start + (length - 1) * 0.5f, cz, cellSize, origin);
-                    center.y = y;
-                    center.z -= offset;
-                    CreateBox("WallTrim", root, center, new Vector3(length * cellSize, WallTrimHeight, WallTrimThickness), material, false);
+
+                    if (!hasEdge) continue;
+                    if (!HasWalkableNeighbor(open, columns, rows, cx, cz, out int dirX, out int dirZ, rng)) continue;
+                    GameObject edgePrefab = PickPrefab(edgePrefabs, rng);
+                    if (edgePrefab == null) continue;
+
+                    float sideJitter = (float)(rng.NextDouble() * 2.0 - 1.0) * 0.1f * cellSize;
+                    Vector3 edgePosition = new Vector3(
+                        cellCenter.x + dirX * WallEdgeOffset * cellSize + (dirX == 0 ? sideJitter : 0f),
+                        0f,
+                        cellCenter.z + dirZ * WallEdgeOffset * cellSize + (dirZ == 0 ? sideJitter : 0f));
+                    float edgeScale = Mathf.Lerp(scaleRange.x * 0.82f, scaleRange.y * 0.82f, (float)rng.NextDouble());
+                    PlaceGroundedProp(edgePrefab, root, edgePosition, edgeScale, (float)(rng.NextDouble() * 360.0));
                 }
             }
 
-            for (int cx = 0; cx < columns; cx++)
-            {
-                int cz = 0;
-                while (cz < rows)
-                {
-                    if (!HasTrimNeighbor(open, columns, rows, cx, cz, 1, 0))
-                    {
-                        cz++;
-                        continue;
-                    }
-                    int start = cz;
-                    while (cz < rows && HasTrimNeighbor(open, columns, rows, cx, cz, 1, 0)) cz++;
-                    int length = cz - start;
-                    Vector3 center = CellCenter(cx, start + (length - 1) * 0.5f, cellSize, origin);
-                    center.y = y;
-                    center.x += offset;
-                    CreateBox("WallTrim", root, center, new Vector3(WallTrimThickness, WallTrimHeight, length * cellSize), material, false);
-                }
-
-                cz = 0;
-                while (cz < rows)
-                {
-                    if (!HasTrimNeighbor(open, columns, rows, cx, cz, -1, 0))
-                    {
-                        cz++;
-                        continue;
-                    }
-                    int start = cz;
-                    while (cz < rows && HasTrimNeighbor(open, columns, rows, cx, cz, -1, 0)) cz++;
-                    int length = cz - start;
-                    Vector3 center = CellCenter(cx, start + (length - 1) * 0.5f, cellSize, origin);
-                    center.y = y;
-                    center.x -= offset;
-                    CreateBox("WallTrim", root, center, new Vector3(WallTrimThickness, WallTrimHeight, length * cellSize), material, false);
-                }
-            }
+            if (fallbackTree != null) UnityEngine.Object.DestroyImmediate(fallbackTree);
         }
 
-        /// <summary>当前格是墙、且 (dx,dz) 方向的相邻格是路面时为 true（这一侧需要描边）。</summary>
-        private static bool HasTrimNeighbor(bool[] open, int columns, int rows, int cx, int cz, int dx, int dz)
+        private static GameObject PickPrefab(GameObject[] prefabs, System.Random rng)
         {
-            if (open[cx + cz * columns]) return false;
-            int nx = cx + dx;
-            int nz = cz + dz;
-            if (nx < 0 || nx >= columns || nz < 0 || nz >= rows) return false;
-            return open[nx + nz * columns];
+            if (prefabs == null || prefabs.Length == 0) return null;
+            return prefabs[rng.Next(prefabs.Length)];
+        }
+
+        /// <summary>墙格是否贴着路面格；是则随机挑一个方向（dx,dz）朝它摆边缘植物。</summary>
+        private static bool HasWalkableNeighbor(bool[] open, int columns, int rows, int cx, int cz, out int dirX, out int dirZ, System.Random rng)
+        {
+            int mask = 0;
+            if (cx > 0 && open[cx - 1 + cz * columns]) mask |= 1;
+            if (cx < columns - 1 && open[cx + 1 + cz * columns]) mask |= 2;
+            if (cz > 0 && open[cx + (cz - 1) * columns]) mask |= 4;
+            if (cz < rows - 1 && open[cx + (cz + 1) * columns]) mask |= 8;
+            if (mask == 0)
+            {
+                dirX = 0;
+                dirZ = 0;
+                return false;
+            }
+
+            int total = 0;
+            for (int bit = 0; bit < 4; bit++)
+            {
+                if ((mask & (1 << bit)) != 0) total++;
+            }
+            int pick = rng.Next(total);
+            int chosen = 0;
+            for (int bit = 0; bit < 4; bit++)
+            {
+                if ((mask & (1 << bit)) == 0) continue;
+                if (pick == 0)
+                {
+                    chosen = bit;
+                    break;
+                }
+                pick--;
+            }
+
+            switch (chosen)
+            {
+                case 0:
+                    dirX = -1;
+                    dirZ = 0;
+                    break;
+                case 1:
+                    dirX = 1;
+                    dirZ = 0;
+                    break;
+                case 2:
+                    dirX = 0;
+                    dirZ = -1;
+                    break;
+                default:
+                    dirX = 0;
+                    dirZ = 1;
+                    break;
+            }
+            return true;
+        }
+
+        /// <summary>实例化一个自然物并按渲染包围盒落地：x/z 对齐 position，底部贴 y = 0。</summary>
+        private static bool PlaceGroundedProp(GameObject prefab, Transform root, Vector3 position, float scale, float yaw)
+        {
+            if (prefab == null) return false;
+            GameObject go = UnityEngine.Object.Instantiate(prefab, root);
+            if (!go.activeSelf) go.SetActive(true);
+            go.transform.position = Vector3.zero;
+            go.transform.rotation = Quaternion.Euler(0f, yaw, 0f) * go.transform.rotation;
+            go.transform.localScale = go.transform.localScale * Mathf.Max(0.05f, scale);
+
+            Bounds b = Measure(go);
+            if (b.size.sqrMagnitude < 0.0001f)
+            {
+                UnityEngine.Object.DestroyImmediate(go);
+                return false;
+            }
+
+            go.transform.position = new Vector3(position.x - b.center.x, -b.min.y, position.z - b.center.z);
+            go.name = prefab.name;
+            return true;
+        }
+
+        /// <summary>墙预制体为空时的代码兜底：胶囊树干 + 两块旋转立方体树冠拼成的低多边形树。</summary>
+        private static GameObject CreateFallbackTree(Transform root)
+        {
+            Material bark = CreateLitMaterial(new Color(0.20f, 0.14f, 0.09f, 1f), 0.1f, 0f);
+            Material leaf = CreateLitMaterial(new Color(0.11f, 0.27f, 0.12f, 1f), 0.12f, 0f);
+
+            var tree = new GameObject("FallbackTree");
+            tree.transform.SetParent(root, false);
+            tree.SetActive(false);
+
+            GameObject trunk = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+            RemoveCollider(trunk);
+            trunk.name = "Trunk";
+            trunk.transform.SetParent(tree.transform, false);
+            trunk.transform.localPosition = new Vector3(0f, 0.8f, 0f);
+            trunk.transform.localScale = new Vector3(0.42f, 0.85f, 0.42f);
+            SetSharedMaterial(trunk, bark);
+
+            GameObject crownLow = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            RemoveCollider(crownLow);
+            crownLow.name = "CrownLow";
+            crownLow.transform.SetParent(tree.transform, false);
+            crownLow.transform.localPosition = new Vector3(0f, 2.05f, 0f);
+            crownLow.transform.localRotation = Quaternion.Euler(0f, 45f, 0f);
+            crownLow.transform.localScale = new Vector3(1.5f, 1.25f, 1.5f);
+            SetSharedMaterial(crownLow, leaf);
+
+            GameObject crownHigh = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            RemoveCollider(crownHigh);
+            crownHigh.name = "CrownHigh";
+            crownHigh.transform.SetParent(tree.transform, false);
+            crownHigh.transform.localPosition = new Vector3(0f, 2.95f, 0f);
+            crownHigh.transform.localRotation = Quaternion.Euler(0f, 22.5f, 0f);
+            crownHigh.transform.localScale = new Vector3(0.95f, 1f, 0.95f);
+            SetSharedMaterial(crownHigh, leaf);
+            return tree;
+        }
+
+        private static void RemoveCollider(GameObject go)
+        {
+            Collider collider = go.GetComponent<Collider>();
+            if (collider != null) UnityEngine.Object.DestroyImmediate(collider);
+        }
+
+        private static void SetSharedMaterial(GameObject go, Material material)
+        {
+            var renderer = go.GetComponent<MeshRenderer>();
+            if (renderer != null && material != null) renderer.sharedMaterial = material;
         }
 
         /// <summary>
-        /// 房间道具：只在房间外圈格子摆，避开与走廊连通的路口格、出生格和入口格；
-        /// 用渲染器包围盒限制在房间内，并和已摆道具保持间距。没配预制体时什么都不放。
+        /// 房间装饰：只在房间物理外沿格摆，避开与走廊连通的路口格、出生点 / 入口周围；
+        /// 用渲染器包围盒限制在房间内，并和已摆装饰保持间距。没配预制体时什么都不放。
         /// </summary>
-        private static void BuildRoomProps(Transform root, MazeLayout layout, List<RoomRect> rooms, bool[] open, int columns, int rows, float cellSize, Vector3 origin, System.Random rng, Vector2Int startCell, Vector2Int exitCell)
+        private static void BuildRoomProps(Transform root, MazeLayout layout, List<RoomRect> rooms, bool[] open, int columns, int rows, float cellSize, Vector3 origin, System.Random rng, Vector3 startWorld, Vector3 exitWorld)
         {
             if (layout.roomPropPrefabs == null || layout.roomPropPrefabs.Length == 0 || layout.propsPerRoom <= 0) return;
 
             var occupied = new List<Bounds>();
-            Vector3 startWorld = new Vector3(origin.x + startCell.x * cellSize, 0f, origin.z + startCell.y * cellSize);
-            Vector3 exitWorld = new Vector3(origin.x + exitCell.x * cellSize, 0f, origin.z + exitCell.y * cellSize);
-
             for (int r = 0; r < rooms.Count; r++)
             {
                 RoomRect rect = rooms[r];
@@ -599,7 +900,6 @@ namespace RogueTPS.Arena
                     {
                         bool onEdge = cx == rect.X || cx == rect.MaxX || cz == rect.Z || cz == rect.MaxZ;
                         if (!onEdge) continue;
-                        if ((cx == startCell.x && cz == startCell.y) || (cx == exitCell.x && cz == exitCell.y)) continue;
                         if (TouchesOutsideWalkable(open, columns, rows, cx, cz, rect)) continue;
                         edgeCells.Add(new Vector2Int(cx, cz));
                     }
@@ -634,7 +934,6 @@ namespace RogueTPS.Arena
                     float jitterX = (float)(rng.NextDouble() * 2.0 - 1.0) * PropJitter;
                     float jitterZ = (float)(rng.NextDouble() * 2.0 - 1.0) * PropJitter;
                     // 贴墙摆放：边缘格的道具推向它面向的那面房间的墙，格心线留给玩家和沿格心走的敌人。
-                    // 否则道具会正好落在穿过房间的路径格中心，迎面顶住就走不动（出生房里实测卡住）。
                     float centerX = cellCenter.x + jitterX;
                     float centerZ = cellCenter.z + jitterZ;
                     if (cell.x == rect.X) centerX = roomMinX + PropRoomMargin + b.extents.x;
@@ -718,8 +1017,9 @@ namespace RogueTPS.Arena
         {
             GameObject go = GameObject.CreatePrimitive(PrimitiveType.Cube);
             go.name = name;
+            go.layer = 0;
             go.transform.SetParent(parent, false);
-            go.transform.localPosition = center;
+            go.transform.position = center;
             go.transform.localScale = size;
             var renderer = go.GetComponent<MeshRenderer>();
             if (renderer != null && material != null) renderer.sharedMaterial = material;
@@ -735,6 +1035,15 @@ namespace RogueTPS.Arena
             return go;
         }
 
+        private static void CreateInvisibleCollider(string name, Transform parent, Vector3 center, Vector3 size)
+        {
+            var go = new GameObject(name);
+            go.layer = 0;
+            go.transform.SetParent(parent, false);
+            go.transform.position = center;
+            go.AddComponent<BoxCollider>().size = size;
+        }
+
         private static Material CreateLitMaterial(Color color, float smoothness, float metallic)
         {
             Shader shader = Shader.Find("Universal Render Pipeline/Lit");
@@ -746,22 +1055,6 @@ namespace RogueTPS.Arena
             if (material.HasProperty("_Smoothness")) material.SetFloat("_Smoothness", smoothness);
             if (material.HasProperty("_Glossiness")) material.SetFloat("_Glossiness", smoothness);
             if (material.HasProperty("_Metallic")) material.SetFloat("_Metallic", metallic);
-            return material;
-        }
-
-        private static Material CreateTrimMaterial(Color baseColor, float emissionScale)
-        {
-            Shader shader = Shader.Find("Universal Render Pipeline/Lit");
-            if (shader == null) shader = Shader.Find("Standard");
-            var material = new Material(shader);
-            material.hideFlags = HideFlags.HideAndDontSave;
-            material.SetColor("_BaseColor", baseColor);
-            if (material.HasProperty("_Color")) material.SetColor("_Color", baseColor);
-            if (material.HasProperty("_Smoothness")) material.SetFloat("_Smoothness", 0.4f);
-            Color emission = new Color(baseColor.r * emissionScale, baseColor.g * emissionScale, baseColor.b * emissionScale, 1f);
-            if (material.HasProperty("_EmissionColor")) material.SetColor("_EmissionColor", emission);
-            material.EnableKeyword("_EMISSION");
-            material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
             return material;
         }
     }

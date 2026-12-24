@@ -70,6 +70,10 @@ namespace RogueTPS.Arena
 
         private bool _mazeMode;
         private MazeLayout _mazeLayout;
+        private MazeGrid _mazeGrid;
+
+        /// <summary>当前这一局是否是迷宫地图。</summary>
+        public bool IsMaze => _mazeMode;
 
         public float HalfSize => halfSize;
         public float PlazaRadius => plazaRadius;
@@ -79,6 +83,16 @@ namespace RogueTPS.Arena
 
         /// <summary>本张地图实际使用的入口位置（竞技场取 MapDefinition.exitPosition，迷宫取 Boss 房里离出生点最远的格子）。</summary>
         public Vector3 ExitPosition { get; private set; }
+
+        /// <summary>Boss 出生点：迷宫 = Boss 房中心；竞技场 = ExitPosition。</summary>
+        public Vector3 BossSpawnPosition
+        {
+            get
+            {
+                if (_mazeMode && _mazeGrid != null && _mazeGrid.HasBossRoom) return _mazeGrid.BossRoomCenter;
+                return ExitPosition;
+            }
+        }
 
         /// <summary>当前这一局生成了多少个场景实例（地标 + 岩体 + 掩体 + 植被 + 雪崖）。</summary>
         public int SpawnedCount { get; private set; }
@@ -97,7 +111,7 @@ namespace RogueTPS.Arena
                 _mazeLayout = map.mazeLayout;
                 Vector3 spawn;
                 Vector3 exit;
-                MazeBuilder.Build(this, _mazeLayout, map.theme, out spawn, out exit);
+                _mazeGrid = MazeBuilder.Build(this, _mazeLayout, map.theme, out spawn, out exit);
                 PlayerSpawn = spawn;
                 ExitPosition = exit;
                 return;
@@ -105,6 +119,7 @@ namespace RogueTPS.Arena
 
             _mazeMode = false;
             _mazeLayout = null;
+            _mazeGrid = null;
             MazeGrid.Clear();
             PlayerSpawn = map != null ? map.playerSpawn : new Vector3(0f, 0.1f, 0f);
             ExitPosition = map != null ? map.exitPosition : Vector3.zero;
@@ -352,16 +367,36 @@ namespace RogueTPS.Arena
             {
                 int min = i < 32 ? minCells : 0;
                 int max = i < 32 ? maxCells : span;
-                if (!grid.TryGetRandomWalkable(playerCell, min, max, playerCell, true, out Vector2Int cell)) continue;
+                if (!TryGetRandomNonBossCell(grid, playerCell, min, max, out Vector2Int cell)) continue;
                 Vector3 candidate = grid.CellToWorld(cell);
                 if (Physics.CheckSphere(candidate + Vector3.up * 1.1f, 0.9f, ~0, QueryTriggerInteraction.Ignore)) continue;
                 point = candidate;
                 return true;
             }
 
-            // 兜底：任意路面格中心（不再做球形检测，至少保证落在路面上而不是墙里）。
-            grid.TryGetRandomWalkable(playerCell, 0, span, playerCell, true, out Vector2Int fallback);
-            point = grid.CellToWorld(fallback);
+            // 兜底：任意非 Boss 房路面格中心（不再做球形检测，至少保证落在路面上而不是墙里）。
+            if (TryGetRandomNonBossCell(grid, playerCell, 0, span, out Vector2Int fallback))
+            {
+                point = grid.CellToWorld(fallback);
+                return false;
+            }
+            point = grid.NearestWalkable(origin);
+            return false;
+        }
+
+        /// <summary>
+        /// 随机挑一个离 playerCell 距离在 [min, max] 的路面格，并排除 Boss 房：
+        /// 普通敌人不能在 Boss 房里刷出，否则玩家进房前就会在门内遇到小怪。
+        /// </summary>
+        private static bool TryGetRandomNonBossCell(MazeGrid grid, Vector2Int playerCell, int min, int max, out Vector2Int cell)
+        {
+            for (int attempt = 0; attempt < 24; attempt++)
+            {
+                if (!grid.TryGetRandomWalkable(playerCell, min, max, playerCell, true, out cell)) break;
+                if (grid.IsBossRoom(cell.x, cell.y)) continue;
+                return true;
+            }
+            cell = playerCell;
             return false;
         }
 

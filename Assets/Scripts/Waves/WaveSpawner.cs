@@ -315,8 +315,25 @@ namespace RogueTPS.Waves
             float scale = _table.GetSpawnScale(kind, CurrentWave);
             int wave = CurrentWave;
 
-            Vector3 point = FindSpawnPoint(game, scale);
-            GameObject go = Instantiate(prefab, point, Quaternion.Euler(0f, Random.Range(0f, 360f), 0f));
+            Vector3 point;
+            Quaternion rotation;
+            if (kind == EnemyKind.Boss)
+            {
+                // Boss 固定刷在自己的出生点（迷宫 = Boss 房中心，竞技场 = 入口位置），面朝玩家出生方向。
+                point = game.Arena.BossSpawnPosition;
+                Vector3 towardSpawn = game.Arena.PlayerSpawn - point;
+                towardSpawn.y = 0f;
+                rotation = towardSpawn.sqrMagnitude > 0.01f
+                    ? Quaternion.LookRotation(towardSpawn)
+                    : Quaternion.Euler(0f, Random.Range(0f, 360f), 0f);
+            }
+            else
+            {
+                point = FindSpawnPoint(game, scale);
+                rotation = Quaternion.Euler(0f, Random.Range(0f, 360f), 0f);
+            }
+
+            GameObject go = Instantiate(prefab, point, rotation);
             go.name = prefab.name;
             SetLayer(go, LayerMask.NameToLayer("Enemy"));
 
@@ -353,6 +370,13 @@ namespace RogueTPS.Waves
                 float damage = controller.AttackDamage * config.attackDamageScale;
                 if (_map != null) damage *= _map.damageMultiplier;
                 controller.AttackDamage = damage;
+
+                // 迷宫 Boss 在玩家进房前锁在 Boss 房内；玩家进门后 BossRoomGate 会把 LeashBounds 置空。
+                MazeGrid grid = MazeGrid.Current;
+                if (kind == EnemyKind.Boss && grid != null && grid.HasBossRoom)
+                {
+                    controller.LeashBounds = grid.BossRoomBounds;
+                }
             }
 
             AttachBrain(go, kind);

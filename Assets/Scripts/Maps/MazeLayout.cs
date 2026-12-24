@@ -3,55 +3,71 @@ using UnityEngine;
 namespace RogueTPS.Maps
 {
     /// <summary>
-    /// 迷宫的生成参数与占位外观。MapDefinition.layout = Maze 时由 MazeBuilder 读取。
-    /// 尺寸、种子、环路比例和房间数量决定关卡节奏；颜色只用于代码搭的占位材质，美术接入后可以换成 prefab / 材质字段。
+    /// 迷宫的生成参数与林地外观：先按逻辑格生成走廊与房间，再按 corridorWidth 放大成物理格。
+    /// 墙格不再使用 Cube 占位，而是由 MazeBuilder 摆自然植被并在整格上生成隐形碰撞墙。
+    /// MapDefinition.layout = Maze 时由 MazeBuilder 读取。
     /// </summary>
     [CreateAssetMenu(menuName = "RogueTPS/Maze Layout", fileName = "MazeLayout")]
     public sealed class MazeLayout : ScriptableObject
     {
-        [Header("尺寸（格子数取奇数）")]
-        [Tooltip("沿世界 X 的格子数。")]
-        public int columns = 21;
-        [Tooltip("沿世界 Z 的格子数。")]
-        public int rows = 21;
-        [Tooltip("一格的边长（米）。路面和墙一样宽，6 m 的走廊够 TPS 转身和拉扯。")]
-        public float cellSize = 6f;
-        [Tooltip("墙体高度（米）。")]
-        public float wallHeight = 5f;
+        [Header("尺寸（逻辑格数为奇数）")]
+        [Tooltip("沿世界 X 的逻辑格数，取奇数。")]
+        public int columns = 9;
+        [Tooltip("沿世界 Z 的逻辑格数，取奇数。")]
+        public int rows = 9;
+        [Tooltip("每个逻辑格占几个物理格：走廊净宽 = corridorWidth × cellSize。")]
+        public int corridorWidth = 2;
+        [Tooltip("物理格边长（米）。墙体厚 1 物理格。")]
+        public float cellSize = 5.5f;
+        [Tooltip("墙体 / 植被的碰撞高度（米），也是隐形碰撞墙的高度。")]
+        public float wallHeight = 6f;
 
         [Header("生成")]
-        [Tooltip("布局种子。0 = 每局随机；固定种子方便调试和摆出生点。")]
-        public int seed = 3301;
-        [Tooltip("打通死胡同的比例：制造环路，敌人能包抄、玩家能绕圈，不会走进死路被堵死。")]
-        [Range(0f, 0.6f)] public float braidRatio = 0.2f;
-        [Tooltip("在死胡同 / 交叉口挖出几个开阔的战斗房间（含出生房和 Boss 房）。")]
-        public int roomCount = 5;
-        [Tooltip("房间每边最少几格。")]
-        public int roomMinCells = 3;
-        [Tooltip("房间每边最多几格。")]
-        public int roomMaxCells = 5;
+        [Tooltip("布局种子。0 = 每局随机。")]
+        public int seed = 4401;
+        [Tooltip("打通死胡同的比例：制造环路，敌人能包抄、玩家能绕圈。")]
+        [Range(0f, 0.6f)] public float braidRatio = 0.25f;
+        [Tooltip("房间总数（含出生房、Boss 房）。")]
+        public int roomCount = 6;
+        [Tooltip("战斗房间边长下限（逻辑格）。")]
+        public int roomMinCells = 2;
+        [Tooltip("战斗房间边长上限（逻辑格）。")]
+        public int roomMaxCells = 3;
+        [Tooltip("出生房边长（逻辑格），摆在迷宫内圈四角之一。")]
+        public int startRoomCells = 2;
+        [Tooltip("Boss 房边长（逻辑格），摆在离出生房最远处。")]
+        public int bossRoomCells = 2;
 
-        [Header("占位外观")]
-        [Tooltip("墙体基色。")]
-        public Color wallColor = new Color(0.11f, 0.13f, 0.19f, 1f);
-        [Tooltip("墙顶霓虹描边色（自发光）。")]
-        public Color wallTrimColor = new Color(0.10f, 0.89f, 0.76f, 1f);
-        [Tooltip("描边自发光倍率。")]
-        public float wallTrimEmission = 2.4f;
-        [Tooltip("走廊地面色。")]
-        public Color floorColor = new Color(0.07f, 0.08f, 0.12f, 1f);
-        [Tooltip("房间地面色（比走廊亮一点，暗示这里是战斗区）。")]
-        public Color roomFloorColor = new Color(0.13f, 0.10f, 0.22f, 1f);
-
-        [Header("房间道具（掩体 / 炸药桶等，留空不放）")]
+        [Header("自然墙体（取代 Cube 墙）")]
+        [Tooltip("树 / 岩石 / 灌木：墙格随机取用，每格摆 wallPropsPerCell 个。留空时用代码兜底的树。")]
+        public GameObject[] wallPrefabs;
+        [Tooltip("可选：贴着路面一侧摆的矮灌木 / 发光植物。留空跳过。")]
+        public GameObject[] wallEdgePrefabs;
+        [Tooltip("每个墙格平均摆几个自然物。")]
+        [Range(0.5f, 4f)] public float wallPropsPerCell = 2.2f;
+        [Tooltip("自然物的随机缩放范围（x = 最小，y = 最大）。")]
+        public Vector2 wallPropScaleRange = new Vector2(0.85f, 1.25f);
+        [Tooltip("Boss 房入口的荆棘门预制体；留空时代码搭一个深色树篱块。")]
+        public GameObject bossGatePrefab;
+        [Tooltip("Boss 房 / 出生房 / 战斗房外沿的装饰（石柱、图腾等）。留空不放。")]
         public GameObject[] roomPropPrefabs;
-        [Tooltip("每个房间摆几个（只放房间边缘，不堵路口）。")]
-        public int propsPerRoom = 3;
+        [Tooltip("每个房间最多摆几个装饰（只贴外沿，不堵路口）。")]
+        public int propsPerRoom = 4;
+
+        [Header("地面材质")]
+        [Tooltip("林地地面材质；留空时用 groundColor 建 URP/Lit 占位材质。")]
+        public Material groundMaterial;
+        [Tooltip("房间地面材质；留空时用 roomFloorColor 建 URP/Lit 占位材质。")]
+        public Material roomFloorMaterial;
+        [Tooltip("地面材质为空时的占位色。")]
+        public Color groundColor = new Color(0.16f, 0.20f, 0.14f, 1f);
+        [Tooltip("房间地面材质为空时的占位色。")]
+        public Color roomFloorColor = new Color(0.24f, 0.22f, 0.16f, 1f);
 
         [Header("刷怪")]
         [Tooltip("刷怪点离玩家至少几格（迷宫里太近会凭空出现在背后）。")]
         public int minSpawnCells = 3;
         [Tooltip("刷怪点离玩家最多几格。")]
-        public int maxSpawnCells = 10;
+        public int maxSpawnCells = 12;
     }
 }

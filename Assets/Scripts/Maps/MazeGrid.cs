@@ -17,7 +17,9 @@ namespace RogueTPS.Maps
         private readonly int[] _visited;
         private readonly Queue<int> _open = new Queue<int>(256);
         private readonly List<int> _trace = new List<int>(64);
+        private readonly List<Vector2Int> _bossEntrances = new List<Vector2Int>(8);
         private int _search;
+        private RectInt _bossRoom;
 
         /// <summary>当前场景的迷宫；没有迷宫的地图为 null。</summary>
         public static MazeGrid Current { get; private set; }
@@ -33,6 +35,44 @@ namespace RogueTPS.Maps
         /// <summary>入口 / Boss 房所在的格子（离出生点最远的路面格）。</summary>
         public Vector2Int ExitCell { get; }
         public int WalkableCount { get; private set; }
+
+        /// <summary>墙体的碰撞高度（米），只用于给 Boss 房包围盒定 y 范围；MazeBuilder 生成时写入。</summary>
+        public float WallHeight { get; set; } = 6f;
+
+        /// <summary>Boss 房的物理格范围；没有 Boss 房时 Width = Height = 0。</summary>
+        public RectInt BossRoom => _bossRoom;
+
+        /// <summary>Boss 房中心的世界坐标（y = 0）；没有 Boss 房时为原点。</summary>
+        public Vector3 BossRoomCenter
+        {
+            get
+            {
+                if (!HasBossRoom) return Vector3.zero;
+                float cx = _bossRoom.x + (_bossRoom.width - 1) * 0.5f;
+                float cz = _bossRoom.y + (_bossRoom.height - 1) * 0.5f;
+                return new Vector3(Origin.x + cx * CellSize, 0f, Origin.z + cz * CellSize);
+            }
+        }
+
+        /// <summary>Boss 房边界外第一格路面格（荆棘门的摆放位置）。</summary>
+        public IReadOnlyList<Vector2Int> BossEntrances => _bossEntrances;
+
+        /// <summary>是否登记了 Boss 房。</summary>
+        public bool HasBossRoom => _bossRoom.width > 0 && _bossRoom.height > 0;
+
+        /// <summary>Boss 房的世界包围盒：x/z 按房间格范围，y 为 0..WallHeight。</summary>
+        public Bounds BossRoomBounds
+        {
+            get
+            {
+                if (!HasBossRoom) return new Bounds(Vector3.zero, Vector3.zero);
+                float centerX = Origin.x + (_bossRoom.x + (_bossRoom.width - 1) * 0.5f) * CellSize;
+                float centerZ = Origin.z + (_bossRoom.y + (_bossRoom.height - 1) * 0.5f) * CellSize;
+                Vector3 center = new Vector3(centerX, WallHeight * 0.5f, centerZ);
+                Vector3 size = new Vector3(_bossRoom.width * CellSize, WallHeight, _bossRoom.height * CellSize);
+                return new Bounds(center, size);
+            }
+        }
 
         public MazeGrid(int columns, int rows, float cellSize, Vector3 origin, Vector2Int startCell, Vector2Int exitCell)
         {
@@ -84,6 +124,33 @@ namespace RogueTPS.Maps
                 if (_walkable[i]) count++;
             }
             WalkableCount = count;
+        }
+
+        /// <summary>登记 Boss 房的物理格范围（MazeBuilder 生成时调用）。</summary>
+        public void SetBossRoom(RectInt rect)
+        {
+            _bossRoom = rect.width > 0 && rect.height > 0 ? rect : default;
+        }
+
+        /// <summary>追加一个 Boss 房入口 / 荆棘门摆放格（边界外第一格路面格）。</summary>
+        public void AddBossEntrance(Vector2Int cell)
+        {
+            if (!_bossEntrances.Contains(cell)) _bossEntrances.Add(cell);
+        }
+
+        /// <summary>该物理格是否在 Boss 房里。</summary>
+        public bool IsBossRoom(int cx, int cz)
+        {
+            if (!HasBossRoom) return false;
+            return cx >= _bossRoom.xMin && cx < _bossRoom.xMax && cz >= _bossRoom.yMin && cz < _bossRoom.yMax;
+        }
+
+        /// <summary>世界坐标所在格是否在 Boss 房里。</summary>
+        public bool IsBossRoomWorld(Vector3 world)
+        {
+            if (!HasBossRoom) return false;
+            Vector2Int cell = WorldToCell(world);
+            return IsBossRoom(cell.x, cell.y);
         }
 
         public bool InBounds(int cx, int cz)

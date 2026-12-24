@@ -22,12 +22,14 @@ namespace RogueTPS.UI
         private const float BorderThickness = 2f;
         private const float CellPadding = 6f;
         private const float UpdateInterval = 0.1f;
-        private const int FogRadius = 2;
+        private const int FogRadius = 3;
 
         internal static readonly Color PanelColor = new Color(0.06f, 0.05f, 0.10f, 1f);
         internal static readonly Color AccentColor = new Color(0.098f, 0.890f, 0.761f, 0.95f); // #19E3C2 青绿霓虹
         internal static readonly Color RevealedFloorColor = new Color(0.22f, 0.18f, 0.38f, 0.92f);
         internal static readonly Color VisitedFloorColor = new Color(0.40f, 0.34f, 0.64f, 1f);
+        /// <summary>Boss 房格子揭开后的紫红填色，和普通路面区分。</summary>
+        internal static readonly Color BossRoomColor = new Color(0.62f, 0.18f, 0.48f, 1f);
         internal static readonly Color WallColor = new Color(0.10f, 0.62f, 0.58f, 0.95f);
         internal static readonly Color EnemyColor = new Color(1f, 0.24f, 0.22f, 1f);
         internal static readonly Color ExitColor = new Color(1f, 0.694f, 0.231f, 1f);
@@ -368,7 +370,9 @@ namespace RogueTPS.UI
                     if (_grid.IsWalkable(cx, cz))
                     {
                         if (state == 0) continue;
-                        Color color = state >= 2 ? MinimapHud.VisitedFloorColor : MinimapHud.RevealedFloorColor;
+                        Color color = _grid.IsBossRoom(cx, cz)
+                            ? MinimapHud.BossRoomColor
+                            : state >= 2 ? MinimapHud.VisitedFloorColor : MinimapHud.RevealedFloorColor;
                         MinimapHud.AddQuad(vh, x0, y0, x1, y1, color);
                     }
                     else
