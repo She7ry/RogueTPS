@@ -28,6 +28,8 @@ namespace RogueTPS.Inputs
         public static bool OverrideRestart { get; set; }
         public static bool OverrideDebugJump { get; set; }
         public static bool OverrideDebugJumpNext { get; set; }
+        public static bool OverrideInteract { get; set; }
+        public static bool OverrideTalentPanel { get; set; }
 
         /// <summary>移动：WASD 或方向键，x 向右、y 向前。</summary>
         public static Vector2 ReadMove()
@@ -156,6 +158,40 @@ namespace RogueTPS.Inputs
 #endif
         }
 
+        /// <summary>营地交互（默认 E）：靠近营门/天赋祭坛时触发。</summary>
+        public static bool ReadInteractPressed()
+        {
+            if (OverrideEnabled)
+            {
+                // Override 也是"本帧按下"语义：读一次就清，否则标志保持期间每帧都算按下。
+                bool pressed = OverrideInteract;
+                OverrideInteract = false;
+                return pressed;
+            }
+#if ENABLE_LEGACY_INPUT_MANAGER
+            return KeyDown(KeyCode.E);
+#else
+            return false;
+#endif
+        }
+
+        /// <summary>天赋面板开关（默认 Tab）。</summary>
+        public static bool ReadTalentPanelPressed()
+        {
+            if (OverrideEnabled)
+            {
+                // 读一次就清：保持期间每帧翻转会让面板在开/关之间闪烁。
+                bool pressed = OverrideTalentPanel;
+                OverrideTalentPanel = false;
+                return pressed;
+            }
+#if ENABLE_LEGACY_INPUT_MANAGER
+            return KeyDown(KeyCode.Tab);
+#else
+            return false;
+#endif
+        }
+
         public static void ClearOverride()
         {
             OverrideMove = Vector2.zero;
@@ -167,6 +203,8 @@ namespace RogueTPS.Inputs
             OverrideRestart = false;
             OverrideDebugJump = false;
             OverrideDebugJumpNext = false;
+            OverrideInteract = false;
+            OverrideTalentPanel = false;
         }
 
 #if ENABLE_LEGACY_INPUT_MANAGER
