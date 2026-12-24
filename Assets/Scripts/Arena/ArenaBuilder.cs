@@ -68,11 +68,48 @@ namespace RogueTPS.Arena
         private int _defaultTreeCount;
         private int _defaultSeed;
 
+        private bool _mazeMode;
+        private MazeLayout _mazeLayout;
+
         public float HalfSize => halfSize;
         public float PlazaRadius => plazaRadius;
 
+        /// <summary>本张地图实际使用的玩家出生点（竞技场取 MapDefinition.playerSpawn，迷宫取出生房格中心）。</summary>
+        public Vector3 PlayerSpawn { get; private set; }
+
+        /// <summary>本张地图实际使用的入口位置（竞技场取 MapDefinition.exitPosition，迷宫取 Boss 房里离出生点最远的格子）。</summary>
+        public Vector3 ExitPosition { get; private set; }
+
         /// <summary>当前这一局生成了多少个场景实例（地标 + 岩体 + 掩体 + 植被 + 雪崖）。</summary>
         public int SpawnedCount { get; private set; }
+
+        /// <summary>
+        /// 按地图定义生成场地：layout == Maze 时生成迷宫并给出布局决定的出生点 / 入口，否则按主题生成竞技场。
+        /// 生成后 PlayerSpawn / ExitPosition 总是本张地图实际使用的位置，GameDirector 统一读这两个属性。
+        /// </summary>
+        public void Build(MapDefinition map)
+        {
+            if (map != null && map.layout == MapLayoutKind.Maze)
+            {
+                MazeGrid.Clear();
+                Clear();
+                _mazeMode = true;
+                _mazeLayout = map.mazeLayout;
+                Vector3 spawn;
+                Vector3 exit;
+                MazeBuilder.Build(this, _mazeLayout, map.theme, out spawn, out exit);
+                PlayerSpawn = spawn;
+                ExitPosition = exit;
+                return;
+            }
+
+            _mazeMode = false;
+            _mazeLayout = null;
+            MazeGrid.Clear();
+            PlayerSpawn = map != null ? map.playerSpawn : new Vector3(0f, 0.1f, 0f);
+            ExitPosition = map != null ? map.exitPosition : Vector3.zero;
+            Build(map != null ? map.theme : null);
+        }
 
         /// <summary>
         /// 生成场地。theme 为空时完全走场景上的序列化字段（地图 1）；有主题时先用主题覆盖非空项，
@@ -106,6 +143,8 @@ namespace RogueTPS.Arena
                 DestroyImmediate(_root.gameObject);
                 _root = null;
             }
+            Transform mazeRoot = transform.Find("Maze");
+            if (mazeRoot != null) DestroyImmediate(mazeRoot.gameObject);
             _occupied.Clear();
             SpawnedCount = 0;
         }
@@ -181,10 +220,10 @@ namespace RogueTPS.Arena
         }
 
         /// <summary>
-        /// 把主题里的环境项应用到 RenderSettings、场景主光和 Global Volume。
+        /// 把主题里的环境项应用到 RenderSettings、场景主光和 Global Volume。迷宫生成器也会调用它。
         /// 只有主题明确给了值的项才会动：雾要 fogEnabled，环境光和主光要强度 &gt; 0，天空盒和 Volume 要有资产。
         /// </summary>
-        private void ApplyEnvironment(MapTheme theme)
+        public void ApplyEnvironment(MapTheme theme)
         {
             if (theme == null) return;
 
@@ -252,6 +291,7 @@ namespace RogueTPS.Arena
         /// </summary>
         public void ReserveArea(Vector3 center, float radius)
         {
+            if (_mazeMode) return; // 迷宫模式没有散落物，保留区没有意义，也避免入口格被当成占位。
             var bounds = new Bounds(new Vector3(center.x, 0f, center.z), new Vector3(radius * 2f, 6f, radius * 2f));
             for (int i = 0; i < _reserved.Count; i++)
             {
@@ -271,6 +311,13 @@ namespace RogueTPS.Arena
         public bool TryGetSpawnPoint(Transform avoid, float minDistance, out Vector3 point)
         {
             Vector3 origin = avoid != null ? avoid.position : Vector3.zero;
+
+            MazeGrid grid = MazeGrid.Current;
+            if (grid != null)
+            {
+                return TryGetMazeSpawnPoint(grid, origin, out point);
+            }
+
             float limit = halfSize - 6f;
             for (int i = 0; i < 40; i++)
             {
@@ -287,6 +334,34 @@ namespace RogueTPS.Arena
             }
 
             point = new Vector3(0f, 0f, halfSize * 0.6f);
+            return false;
+        }
+
+        /// <summary>
+        /// 迷宫刷怪点：在离玩家所在格切比雪夫距离 [minSpawnCells, maxSpawnCells] 的路面格里随机挑，
+        /// 再用球形检测避开房间里的道具；挑不到时放宽到任意路面格（仍避开玩家所在格）。
+        /// </summary>
+        private bool TryGetMazeSpawnPoint(MazeGrid grid, Vector3 origin, out Vector3 point)
+        {
+            Vector2Int playerCell = grid.WorldToCell(origin);
+            int minCells = _mazeLayout != null ? Mathf.Max(1, _mazeLayout.minSpawnCells) : 3;
+            int maxCells = _mazeLayout != null ? Mathf.Max(minCells, _mazeLayout.maxSpawnCells) : 10;
+            int span = Mathf.Max(grid.Columns, grid.Rows);
+
+            for (int i = 0; i < 48; i++)
+            {
+                int min = i < 32 ? minCells : 0;
+                int max = i < 32 ? maxCells : span;
+                if (!grid.TryGetRandomWalkable(playerCell, min, max, playerCell, true, out Vector2Int cell)) continue;
+                Vector3 candidate = grid.CellToWorld(cell);
+                if (Physics.CheckSphere(candidate + Vector3.up * 1.1f, 0.9f, ~0, QueryTriggerInteraction.Ignore)) continue;
+                point = candidate;
+                return true;
+            }
+
+            // 兜底：任意路面格中心（不再做球形检测，至少保证落在路面上而不是墙里）。
+            grid.TryGetRandomWalkable(playerCell, 0, span, playerCell, true, out Vector2Int fallback);
+            point = grid.CellToWorld(fallback);
             return false;
         }
 

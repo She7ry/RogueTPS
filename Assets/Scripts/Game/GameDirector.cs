@@ -189,12 +189,18 @@ namespace RogueTPS.Game
             CurrentMap = ResolveMap(MapIndex);
             if (arena != null)
             {
-                // 入口周围 5 m 登记成保留区，掩体和树不会压在入口上。
-                if (CurrentMap != null) arena.ReserveArea(CurrentMap.exitPosition, 5f);
-                arena.Build(CurrentMap != null ? CurrentMap.theme : null);
+                // 竞技场才需要入口周围 5 m 留空（掩体和树不压在入口上）；迷宫没有散落物，入口位置由布局决定。
+                if (CurrentMap == null || CurrentMap.layout != MapLayoutKind.Maze)
+                {
+                    if (CurrentMap != null) arena.ReserveArea(CurrentMap.exitPosition, 5f);
+                }
+                arena.Build(CurrentMap);
             }
             if (spawner != null) spawner.SetMap(CurrentMap);
-            SpawnPlayer(CurrentMap != null ? CurrentMap.playerSpawn : new Vector3(0f, 0.1f, 0f));
+            Vector3 playerSpawn = arena != null
+                ? arena.PlayerSpawn
+                : (CurrentMap != null ? CurrentMap.playerSpawn : new Vector3(0f, 0.1f, 0f));
+            SpawnPlayer(playerSpawn);
             if (run != null) RestoreFrom(run);
             if (hud != null) hud.Bind(this);
         }
@@ -216,8 +222,11 @@ namespace RogueTPS.Game
 
         private void Update()
         {
-            // 调试快捷键：M = 直接跳到地图 2（下标 1）。
-            if (GameInput.ReadDebugJumpPressed()) JumpToMapForDebug(DebugJumpMapIndex);
+            // 调试快捷键：M = 直接跳到地图 2（下标 1）；N = 循环跳到下一张地图。
+            bool jumpToMap2 = GameInput.ReadDebugJumpPressed();
+            bool jumpToNext = GameInput.ReadDebugJumpNextPressed();
+            if (jumpToMap2) JumpToMapForDebug(DebugJumpMapIndex);
+            else if (jumpToNext) JumpToMapForDebug((MapIndex + 1) % MapCount);
 
             switch (CurrentPhase)
             {
@@ -646,10 +655,12 @@ namespace RogueTPS.Game
             BuffsChanged?.Invoke();
         }
 
-        /// <summary>在地图的 exitPosition 生成入口并进入 ExitOpen 阶段；玩法输入保持开启。</summary>
+        /// <summary>在场地的出口位置生成入口并进入 ExitOpen 阶段；玩法输入保持开启。</summary>
         public void OpenExit()
         {
-            Vector3 position = CurrentMap != null ? CurrentMap.exitPosition : Vector3.zero;
+            Vector3 position = arena != null
+                ? arena.ExitPosition
+                : (CurrentMap != null ? CurrentMap.exitPosition : Vector3.zero);
             Color color = CurrentMap != null ? CurrentMap.portalColor : new Color(1f, 0.694f, 0.231f, 1f);
             GameObject prefab = CurrentMap != null ? CurrentMap.exitPrefab : null;
 

@@ -4,6 +4,15 @@ using UnityEngine;
 
 namespace RogueTPS.Maps
 {
+    /// <summary>场地的生成方式。</summary>
+    public enum MapLayoutKind
+    {
+        /// <summary>ArenaBuilder 的程序化竞技场（第 1、2 章）。</summary>
+        Arena,
+        /// <summary>MazeBuilder 的迷宫（第 3 章起）。出生点和入口位置由迷宫布局决定，不用资产上的坐标。</summary>
+        Maze,
+    }
+
     /// <summary>
     /// 一张地图的规则与内容：敌人造型、波次配表、倍率、入口位置和场地主题。
     /// 策划改这张资产，美术改它引用的 MapTheme。造型槽留空时退到 WaveSpawner 的兜底数组，
@@ -47,6 +56,12 @@ namespace RogueTPS.Maps
         [Header("场地")]
         [Tooltip("留空时用场景里 ArenaBuilder 的序列化字段。")]
         public MapTheme theme;
+
+        [Tooltip("场地类型：Arena 走程序化竞技场；Maze 走迷宫生成器，此时 playerSpawn / exitPosition 由布局决定。")]
+        public MapLayoutKind layout = MapLayoutKind.Arena;
+
+        [Tooltip("迷宫参数，layout = Maze 时必填。")]
+        public MazeLayout mazeLayout;
 
         [Header("入口 / 出口")]
         public Vector3 playerSpawn = new Vector3(0f, 0.1f, 0f);

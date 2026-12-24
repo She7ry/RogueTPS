@@ -1,3 +1,4 @@
+using RogueTPS.Maps;
 using UnityEngine;
 
 namespace RogueTPS.Enemies
@@ -65,7 +66,13 @@ namespace RogueTPS.Enemies
             }
             else if (distance > keepDistanceMax)
             {
-                wish = Motor.GetChaseVelocity(direction); // 太远：靠近
+                wish = Motor.GetPathVelocity(direction); // 太远：沿路靠近
+            }
+            else if (target != null && MazeGrid.Current != null
+                && !HasLineOfSight(GetEyePosition(), target.position + Vector3.up * aimHeight))
+            {
+                // 迷宫：距离合适但隔着墙，沿路绕到看得见玩家的位置，避免永远停在墙后。
+                wish = Motor.GetPathVelocity(direction);
             }
             else
             {

@@ -51,6 +51,12 @@ namespace RogueTPS.Waves
         /// <summary>当前存活的敌人数。</summary>
         public int Alive => _alive.Count;
 
+        /// <summary>按序号取一只存活的敌人（配合 Alive 遍历，小地图画红点用）；下标越界返回 null。</summary>
+        public EnemyHealth GetAlive(int index)
+        {
+            return index >= 0 && index < _alive.Count ? _alive[index].Health : null;
+        }
+
         public bool IsWaveCleared => _running && Pending == 0 && _alive.Count == 0;
 
         /// <summary>最近一次 StartWave 的波次号。</summary>

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using RogueTPS.Game;
 using RogueTPS.Inputs;
+using RogueTPS.Maps;
 using RogueTPS.Upgrades;
 using TMPro;
 using UnityEngine;
@@ -25,6 +26,8 @@ namespace RogueTPS.UI
 
         /// <summary>入口开启期间顶部第二行的常驻提示。</summary>
         private const string ExitHintText = "入口已开启 · 走进光柱前往下一张地图";
+        /// <summary>迷宫地图的入口常驻提示：入口在迷宫深处，靠小地图找。</summary>
+        private const string MazeExitHintText = "入口已开启 · 跟着小地图前往迷宫深处";
         private static readonly Color RareColor = new Color(0.38f, 0.68f, 1f);
         private static readonly Color EpicColor = new Color(0.80f, 0.48f, 1f);
 
@@ -129,7 +132,8 @@ namespace RogueTPS.UI
             _waveText.text = _game.Wave > 0 ? $"{_game.MapTitle} · 第 {_game.Wave} 波" : $"{_game.MapTitle} · 准备";
 
             bool exitOpen = _game.CurrentPhase == GameDirector.Phase.ExitOpen;
-            _enemiesText.text = exitOpen ? ExitHintText : $"剩余敌人 {_game.EnemiesRemaining}";
+            string exitHint = MazeGrid.Current != null ? MazeExitHintText : ExitHintText;
+            _enemiesText.text = exitOpen ? exitHint : $"剩余敌人 {_game.EnemiesRemaining}";
             _enemiesText.color = exitOpen ? ExitHintColor : TextColor;
 
             RefreshConditionalStates();
@@ -184,6 +188,11 @@ namespace RogueTPS.UI
         /// <summary>入口开启：横幅提示一次，之后顶部第二行常驻（由 GameDirector 的阶段驱动）。</summary>
         public void OnExitOpened()
         {
+            if (MazeGrid.Current != null)
+            {
+                ShowBanner("入口已开启 · 迷宫深处亮起了光柱，跟着小地图走", 2.5f, 40f);
+                return;
+            }
             ShowBanner("入口已开启 · 前往中心广场的光柱", 2.5f, 56f);
         }
 
@@ -370,7 +379,17 @@ namespace RogueTPS.UI
             BuildBanner(root);
             BuildUpgradePanel(root);
             BuildGameOverPanel(root);
+            BuildMinimap(root);
             BuildFadeMask();
+        }
+
+        /// <summary>左上角小地图控制器：只在迷宫地图显示，第 1、2 章自动隐藏。</summary>
+        private void BuildMinimap(Transform root)
+        {
+            var minimapGo = new GameObject("Minimap", typeof(RectTransform));
+            minimapGo.transform.SetParent(root, false);
+            var minimap = minimapGo.AddComponent<MinimapHud>();
+            minimap.Initialize(root);
         }
 
         /// <summary>切图用的全屏黑遮罩，单独一个 Canvas（sortingOrder 20，盖在 HUD 和 Boss 血条之上）。</summary>

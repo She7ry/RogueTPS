@@ -66,7 +66,7 @@ namespace RogueTPS.Enemies
                 return Vector3.zero;
             }
 
-            return Motor != null ? Motor.GetChaseVelocity(direction) : Vector3.zero;
+            return Motor != null ? Motor.GetPathVelocity(direction) : Vector3.zero;
         }
 
         private void Explode()

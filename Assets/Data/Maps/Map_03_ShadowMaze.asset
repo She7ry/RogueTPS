@@ -1,0 +1,40 @@
+%YAML 1.1
+%TAG !u! tag:yousandi.cn,2023:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 95e86e6491dbb9f4bb6b39d84da8a64c, type: 3}
+  m_Name: Map_03_ShadowMaze
+  m_EditorClassIdentifier: 
+  title: "\u5E7D\u5F71\u56DE\u5ECA"
+  bossName: "\u5E7D\u5F71\u5DE8\u50CF"
+  swarmPrefab: {fileID: 563944298870203607, guid: cf56f4d49dea7164484c16db5d68ecbe,
+    type: 3}
+  heavyPrefab: {fileID: 7178710013872222346, guid: 9bf6c93ee34a54b4c9a67cc6b46834c0,
+    type: 3}
+  rangedPrefab: {fileID: 4714792802637523458, guid: 4892e2993a472f04ca698e364899c0da,
+    type: 3}
+  bomberPrefab: {fileID: 2993150619126000200, guid: e2a4d688d93054f468220d4918c72bcd,
+    type: 3}
+  bossPrefab: {fileID: 3276251982990592236, guid: 045d670b08640e14b854b91c720c6986,
+    type: 3}
+  waveTable: {fileID: 11400000, guid: c4e643b0480dfde4eba2c0aaa38aa51f, type: 2}
+  waves: 5
+  healthMultiplier: 1
+  damageMultiplier: 1
+  healOnEnter: 0.3
+  bossSummonOnHalfHealth: 1
+  theme: {fileID: 11400000, guid: c45c90412f8b485408b3097a03164bc6, type: 2}
+  layout: 1
+  mazeLayout: {fileID: 11400000, guid: e9151e1985976444ca6282f6ec4a6460, type: 2}
+  playerSpawn: {x: 0, y: 0.1, z: 0}
+  exitPosition: {x: 0, y: 0, z: 0}
+  exitPrefab: {fileID: 0}
+  portalColor: {r: 0.1, g: 0.89, b: 0.76, a: 1}
+  enemyTint: {r: 0.78, g: 0.62, b: 1, a: 1}

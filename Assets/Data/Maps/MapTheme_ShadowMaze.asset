@@ -1,0 +1,52 @@
+%YAML 1.1
+%TAG !u! tag:yousandi.cn,2023:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4ede03969e37d9b4c9e6ddd16df639c5, type: 3}
+  m_Name: MapTheme_ShadowMaze
+  m_EditorClassIdentifier: 
+  groundMaterial: {fileID: 2100000, guid: fdf635af4ee54674ea920291ad9001db, type: 2}
+  cliffPrefabs:
+  - {fileID: 697277138031459474, guid: e6f1b8a5568b79d459996e3127e6a57e, type: 3}
+  cliffRows: 0
+  landmarkPrefabs:
+  - {fileID: 7753631383153984332, guid: 7f5c7fc786268bb40a904fd4709e7d35, type: 3}
+  - {fileID: 8912226398761285002, guid: 4de79dc73af9fb142849214a92e25a4f, type: 3}
+  - {fileID: 2278883593572372279, guid: 5592b3ad47e029041b0cc1ec38af7efb, type: 3}
+  - {fileID: 3299275454421908512, guid: 022138851e771454fa74849595169490, type: 3}
+  - {fileID: 1289231572504424036, guid: 18a34e507f4e9f640a130957c2333d64, type: 3}
+  - {fileID: 3932677099445961248, guid: 66c537f0a1e5681439a20ecd149fb55c, type: 3}
+  bigPropPrefabs:
+  - {fileID: 281134740761389507, guid: ca83d516f7e9e7343b1e0fb534bbb5b8, type: 3}
+  bigPropCount: 0
+  coverPrefabs:
+  - {fileID: 5103133498176964179, guid: 124a38acca2077a498d6b5da74f8ad86, type: 3}
+  - {fileID: 8720936477573053538, guid: e375c7e197e9f6e4183faac535db712b, type: 3}
+  - {fileID: 2949933528935067645, guid: f095ef1680dca124a902107eff92fdb2, type: 3}
+  - {fileID: 2873979680999328671, guid: 5f858da24b5be224da308441d132b9ca, type: 3}
+  - {fileID: 2359796841879158374, guid: 08d700db17684ed1bf929ef43be7ff44, type: 3}
+  coverCount: 0
+  treePrefabs:
+  - {fileID: 8147385917545610297, guid: 61346b73081006a4e86f45c67458dcdb, type: 3}
+  treeCount: 30
+  layoutSeed: 3301
+  skyboxMaterial: {fileID: 2100000, guid: 73bbe3b3b6a2f0348b688fa58f431b42, type: 2}
+  fogEnabled: 1
+  fogMode: 2
+  fogColor: {r: 0.1, g: 0.06, b: 0.19, a: 1}
+  fogDensity: 0.018
+  fogStartDistance: 40
+  fogEndDistance: 240
+  ambientSkyColor: {r: 0.26, g: 0.4, b: 0.4, a: 1}
+  ambientIntensity: 1.6
+  sunColor: {r: 0.55, g: 0.95, b: 0.9, a: 1}
+  sunIntensity: 1.3
+  sunEuler: {x: 55, y: -40, z: 0}
+  volumeProfile: {fileID: 11400000, guid: ac3aa85868b94dc469651dbf320ca2f0, type: 2}

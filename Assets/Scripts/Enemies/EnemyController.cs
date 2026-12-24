@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using RogueTPS.Characters;
 using RogueTPS.Game;
+using RogueTPS.Maps;
 using UnityEngine;
 
 namespace RogueTPS.Enemies
@@ -13,6 +14,9 @@ namespace RogueTPS.Enemies
     public sealed class EnemyController : MonoBehaviour
     {
         private const float Gravity = -24f;
+        /// <summary>迷宫寻路重算间隔（秒）；实际间隔再加 0~0.12 秒抖动，避免同批敌人同帧一起算。</summary>
+        private const float MazeRepathInterval = 0.35f;
+        private const float MazeRepathJitter = 0.12f;
 
         private static readonly List<EnemyController> All = new List<EnemyController>();
 
@@ -43,6 +47,9 @@ namespace RogueTPS.Enemies
         private float _avoidSide = 1f;
         private Vector3 _knockbackVelocity;
         private EnemyBrainBase _brain;
+        private float _mazeRepathTimer;
+        private Vector3 _mazeWaypoint;
+        private bool _hasMazeWaypoint;
 
         public float MoveSpeed
         {
@@ -84,6 +91,42 @@ namespace RogueTPS.Enemies
         {
             if (direction.sqrMagnitude < 0.0001f) return Separation() * moveSpeed * 0.6f;
             return Steer(direction) * moveSpeed + Separation() * moveSpeed * 0.6f;
+        }
+
+        /// <summary>
+        /// 沿迷宫路径靠近目标的水平速度：先把方向重定向到下一路径点，再做避障和同伴间距；没有迷宫时等同于 GetChaseVelocity。
+        /// 近战追击和远程 / 自爆的「靠近」分支用它；「后撤」仍用 GetChaseVelocity(-direction)，不绕路。
+        /// </summary>
+        public Vector3 GetPathVelocity(Vector3 direction)
+        {
+            if (MazeGrid.Current == null) return GetChaseVelocity(direction);
+
+            GameDirector game = GameDirector.Instance;
+            Transform target = game != null ? game.PlayerTransform : null;
+            Vector3 targetPosition = target != null ? target.position : transform.position + direction * 4f;
+            Vector3 pathDirection = GetPathDirection(direction, targetPosition);
+            return Steer(pathDirection) * moveSpeed + Separation() * moveSpeed * 0.6f;
+        }
+
+        /// <summary>
+        /// 迷宫里的追击方向：朝下一路径点走，约每 0.35 秒重算一次并带随机抖动（同格或直线走通时 NextWaypoint 直接返回目标）。
+        /// 没有迷宫时原样返回 fallback。
+        /// </summary>
+        private Vector3 GetPathDirection(Vector3 fallback, Vector3 targetPosition)
+        {
+            MazeGrid grid = MazeGrid.Current;
+            if (grid == null) return fallback;
+
+            if (!_hasMazeWaypoint || _mazeRepathTimer <= 0f)
+            {
+                _mazeWaypoint = grid.NextWaypoint(transform.position, targetPosition);
+                _hasMazeWaypoint = true;
+                _mazeRepathTimer = MazeRepathInterval + Random.Range(0f, MazeRepathJitter);
+            }
+
+            Vector3 toWaypoint = _mazeWaypoint - transform.position;
+            toWaypoint.y = 0f;
+            return toWaypoint.sqrMagnitude > 0.01f ? toWaypoint.normalized : fallback;
         }
 
         /// <summary>当前击退速度（米/秒）。</summary>
@@ -144,6 +187,7 @@ namespace RogueTPS.Enemies
                 && !game.PlayerHealth.IsDead;
 
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
+            if (_mazeRepathTimer > 0f) _mazeRepathTimer -= dt;
 
             bool grounded;
             if (flying)
@@ -174,8 +218,9 @@ namespace RogueTPS.Enemies
                 }
                 else if (distance > attackRange)
                 {
-                    wish = Steer(direction) * moveSpeed + Separation() * moveSpeed * 0.6f;
-                    RotateTowards(wish.sqrMagnitude > 0.01f ? wish : direction);
+                    Vector3 chaseDirection = GetPathDirection(direction, target.position);
+                    wish = Steer(chaseDirection) * moveSpeed + Separation() * moveSpeed * 0.6f;
+                    RotateTowards(wish.sqrMagnitude > 0.01f ? wish : chaseDirection);
                 }
                 else
                 {

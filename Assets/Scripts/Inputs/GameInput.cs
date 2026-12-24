@@ -27,6 +27,7 @@ namespace RogueTPS.Inputs
         public static int OverridePick { get; set; } = -1;
         public static bool OverrideRestart { get; set; }
         public static bool OverrideDebugJump { get; set; }
+        public static bool OverrideDebugJumpNext { get; set; }
 
         /// <summary>移动：WASD 或方向键，x 向右、y 向前。</summary>
         public static Vector2 ReadMove()
@@ -139,6 +140,22 @@ namespace RogueTPS.Inputs
 #endif
         }
 
+        /// <summary>调试快捷键（默认 N）：跳到下一张地图（最后一张回到第 1 张）。正常游玩时按 N 生效，自动化测试走 Override。</summary>
+        public static bool ReadDebugJumpNextPressed()
+        {
+            if (OverrideEnabled)
+            {
+                bool pressed = OverrideDebugJumpNext;
+                OverrideDebugJumpNext = false;
+                return pressed;
+            }
+#if ENABLE_LEGACY_INPUT_MANAGER
+            return KeyDown(KeyCode.N);
+#else
+            return false;
+#endif
+        }
+
         public static void ClearOverride()
         {
             OverrideMove = Vector2.zero;
@@ -149,6 +166,7 @@ namespace RogueTPS.Inputs
             OverridePick = -1;
             OverrideRestart = false;
             OverrideDebugJump = false;
+            OverrideDebugJumpNext = false;
         }
 
 #if ENABLE_LEGACY_INPUT_MANAGER
