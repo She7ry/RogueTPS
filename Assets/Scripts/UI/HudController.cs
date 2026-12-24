@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using RogueTPS.Characters;
 using RogueTPS.Game;
 using RogueTPS.Inputs;
 using RogueTPS.Maps;
@@ -15,6 +16,9 @@ namespace RogueTPS.UI
     {
         private const int CardCount = 3;
         private const int BuffSlotCount = 12;
+        /// <summary>卡片顶部 3D 预览区高度（像素）。</summary>
+        private const float CardPreviewHeight = 150f;
+        private const int CardPreviewSize = 256;
 
         private static readonly Color PanelColor = new Color(0.1f, 0.11f, 0.13f, 0.82f);
         private static readonly Color CardColor = new Color(0.16f, 0.18f, 0.22f, 0.96f);
@@ -49,6 +53,8 @@ namespace RogueTPS.UI
         private TextMeshProUGUI[] _cardDescriptions;
         private TextMeshProUGUI[] _cardRarities;
         private Image[] _cardImages;
+        private RawImage[] _cardPreviews;
+        private WeaponPreviewRig[] _cardRigs;
         private Button _rerollButton;
         private TextMeshProUGUI _rerollText;
         private GameObject _gameOverPanel;
@@ -57,6 +63,7 @@ namespace RogueTPS.UI
         private Image _weaponBadgeImage;
         private TextMeshProUGUI _weaponBadgeText;
         private BuffSlotView[] _buffSlots;
+        private WeaponTierVisual _tierVisual;
 
         /// <summary>Buff 条上的一格：底图 + 文字 + 描边。</summary>
         private sealed class BuffSlotView
@@ -93,6 +100,7 @@ namespace RogueTPS.UI
 
         private void OnDestroy()
         {
+            DisposeAllCardPreviews();
             if (_game != null && _game.PlayerHealth != null) _game.PlayerHealth.Changed -= OnHealthChanged;
             if (_game != null) _game.BuffsChanged -= OnBuffsChanged;
         }
@@ -109,6 +117,13 @@ namespace RogueTPS.UI
             }
 
             _game = game;
+
+            // 竞技场没有单独的预制体引用入口：拿已生成的玩家当预览模板（预览在失活容器里克隆，不会触发玩法脚本）。
+            if (_game != null && WeaponPreviewRig.PlayerPrefabSource == null && _game.PlayerTransform != null)
+            {
+                WeaponPreviewRig.PlayerPrefabSource = _game.PlayerTransform.gameObject;
+            }
+
             if (_game == null || _game.PlayerHealth == null) return;
             _game.PlayerHealth.Changed += OnHealthChanged;
             OnHealthChanged(_game.PlayerHealth.Health, _game.PlayerHealth.MaxHealth);
@@ -137,6 +152,7 @@ namespace RogueTPS.UI
             _enemiesText.color = exitOpen ? ExitHintColor : TextColor;
 
             RefreshConditionalStates();
+            RefreshTierVisual();
 
             if (_bannerTimer > 0f)
             {
@@ -230,10 +246,84 @@ namespace RogueTPS.UI
                 _cardRarities[i].text = has ? RarityLabel(upgrade) : "";
                 _cardRarities[i].color = has ? RarityColor(upgrade.Rarity) : TextColor;
                 _cardImages[i].color = has ? CardColorFor(upgrade) : CardColor;
+                RefreshCardPreview(i, upgrade);
             }
             RefreshSubtitle();
             RefreshReroll();
             _upgradePanel.SetActive(true);
+        }
+
+        /// <summary>
+        /// 卡片顶部 3D 预览：武器卡 / 改装卡显示对应枪模；专有 Buff 卡显示该类别第一把枪；其余清空。
+        /// 面板已显示（重掷）时复用同一个相机与 RT，只换枪模。
+        /// </summary>
+        private void RefreshCardPreview(int index, UpgradeDefinition upgrade)
+        {
+            RawImage preview = _cardPreviews[index];
+            string weaponName = CardPreviewWeaponName(upgrade);
+
+            if (string.IsNullOrEmpty(weaponName))
+            {
+                DisposeCardPreview(index);
+                preview.texture = null;
+                preview.color = new Color(1f, 1f, 1f, 0f);
+                return;
+            }
+
+            WeaponPreviewRig rig = _cardRigs[index];
+            if (rig == null)
+            {
+                rig = WeaponPreviewRig.AttachToImage(preview, weaponName, CardPreviewSize);
+                _cardRigs[index] = rig;
+            }
+            else
+            {
+                rig.Show(weaponName);
+            }
+
+            if (rig == null || !rig.HasModel)
+            {
+                preview.texture = null;
+                preview.color = new Color(1f, 1f, 1f, 0f);
+                return;
+            }
+            preview.texture = rig.Texture;
+            preview.color = Color.white;
+            preview.enabled = true;
+        }
+
+        /// <summary>这张卡应该展示哪把枪：武器卡看 WeaponName，改装卡看 UpgradeTargetWeaponName，专有卡取该类别第一把枪。</summary>
+        private static string CardPreviewWeaponName(UpgradeDefinition upgrade)
+        {
+            if (upgrade == null) return null;
+            if (upgrade.IsWeapon) return upgrade.WeaponName;
+            if (upgrade.IsWeaponUpgrade) return upgrade.UpgradeTargetWeaponName;
+            if (upgrade.WeaponType != WeaponType.Undefined) return FirstWeaponOfType(upgrade.WeaponType);
+            return null;
+        }
+
+        private static string FirstWeaponOfType(WeaponType type)
+        {
+            IReadOnlyList<WeaponDefinition> all = WeaponCatalog.All;
+            for (int i = 0; i < all.Count; i++)
+            {
+                if (all[i].WeaponType == type) return all[i].Name;
+            }
+            return null;
+        }
+
+        private void DisposeCardPreview(int index)
+        {
+            WeaponPreviewRig rig = _cardRigs[index];
+            if (rig == null) return;
+            rig.Dispose();
+            _cardRigs[index] = null;
+        }
+
+        private void DisposeAllCardPreviews()
+        {
+            if (_cardRigs == null) return;
+            for (int i = 0; i < _cardRigs.Length; i++) DisposeCardPreview(i);
         }
 
         /// <summary>
@@ -330,13 +420,16 @@ namespace RogueTPS.UI
 
         public void HideUpgrades()
         {
+            // 面板关闭即释放卡片预览的 RenderTexture 与相机。
+            DisposeAllCardPreviews();
             _upgradePanel.SetActive(false);
         }
 
-        /// <summary>死亡面板。mapIndex 从 0 起；文案按 D9 只写序号和波次，mapTitle 留给以后按需扩展。</summary>
+        /// <summary>死亡面板。文案里的重开提示由 GameDirector.RestartHint 给出（回营地或重开）。</summary>
         public void ShowGameOver(int mapIndex, string mapTitle, int wave)
         {
-            _gameOverDetail.text = $"坚持到第 {mapIndex + 1} 张地图 · 第 {wave} 波 · 按 R 重新开始";
+            string restartHint = _game != null && !string.IsNullOrEmpty(_game.RestartHint) ? _game.RestartHint : "按 R 重新开始";
+            _gameOverDetail.text = $"坚持到第 {mapIndex + 1} 张地图 · 第 {wave} 波 · {restartHint}";
             _gameOverPanel.SetActive(true);
         }
 
@@ -451,17 +544,31 @@ namespace RogueTPS.UI
             }
         }
 
-        /// <summary>刷新武器名与类别徽标。</summary>
+        /// <summary>刷新武器名（带 Mk 等级后缀）与类别徽标。</summary>
         private void RefreshWeaponArea()
         {
             if (_game == null || _weaponNameText == null) return;
 
-            WeaponDefinition weapon = _game.CurrentWeapon;
-            _weaponNameText.text = weapon != null ? weapon.Title : _game.CurrentWeaponName;
+            string title = _game.CurrentWeaponTitle;
+            _weaponNameText.text = string.IsNullOrEmpty(title) ? _game.CurrentWeaponName : title;
 
             WeaponType type = _game.CurrentWeaponType;
             _weaponBadgeText.text = WeaponTypeInfo.DisplayName(type);
             _weaponBadgeImage.color = WeaponTypeInfo.Color(type);
+        }
+
+        /// <summary>把当前武器名与改装等级同步给玩家身上的 WeaponTierVisual（首次按需挂载）。</summary>
+        private void RefreshTierVisual()
+        {
+            if (_game == null || _game.PlayerTransform == null) return;
+
+            if (_tierVisual == null)
+            {
+                GameObject player = _game.PlayerTransform.gameObject;
+                _tierVisual = player.GetComponent<WeaponTierVisual>();
+                if (_tierVisual == null) _tierVisual = player.AddComponent<WeaponTierVisual>();
+            }
+            _tierVisual.Refresh(_game.CurrentWeaponName, _game.WeaponLevel);
         }
 
         /// <summary>刷新 Buff 条：最多显示前 12 张已获得的 Buff 卡。</summary>
@@ -596,23 +703,25 @@ namespace RogueTPS.UI
             Place(dim.rectTransform, Vector2.zero, Vector2.one, Center, Vector2.zero, Vector2.zero);
 
             TextMeshProUGUI title = CreateText(_upgradePanel.transform, "选择一项增益", 56f, TextAlignmentOptions.Center);
-            Place(title.rectTransform, Center, Center, Center, new Vector2(0f, 250f), new Vector2(900f, 80f));
+            Place(title.rectTransform, Center, Center, Center, new Vector2(0f, 312f), new Vector2(900f, 80f));
 
             _upgradeSubtitle = CreateText(_upgradePanel.transform, "", 26f, TextAlignmentOptions.Center);
-            Place(_upgradeSubtitle.rectTransform, Center, Center, Center, new Vector2(0f, 190f), new Vector2(900f, 36f));
+            Place(_upgradeSubtitle.rectTransform, Center, Center, Center, new Vector2(0f, 250f), new Vector2(900f, 36f));
 
             TextMeshProUGUI hint = CreateText(_upgradePanel.transform, "点击卡片，或按 1 / 2 / 3", 26f, TextAlignmentOptions.Center);
-            Place(hint.rectTransform, Center, Center, Center, new Vector2(0f, -230f), new Vector2(900f, 40f));
+            Place(hint.rectTransform, Center, Center, Center, new Vector2(0f, -270f), new Vector2(900f, 40f));
 
             _cardTitles = new TextMeshProUGUI[CardCount];
             _cardDescriptions = new TextMeshProUGUI[CardCount];
             _cardRarities = new TextMeshProUGUI[CardCount];
             _cardImages = new Image[CardCount];
+            _cardPreviews = new RawImage[CardCount];
+            _cardRigs = new WeaponPreviewRig[CardCount];
             for (int i = 0; i < CardCount; i++)
             {
                 var cardGo = new GameObject($"Card{i + 1}", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
                 cardGo.transform.SetParent(_upgradePanel.transform, false);
-                Place(cardGo.GetComponent<RectTransform>(), Center, Center, Center, new Vector2((i - 1) * 440f, 0f), new Vector2(400f, 320f));
+                Place(cardGo.GetComponent<RectTransform>(), Center, Center, Center, new Vector2((i - 1) * 440f, 0f), new Vector2(400f, 430f));
 
                 var image = cardGo.GetComponent<Image>();
                 image.color = CardColor;
@@ -625,19 +734,35 @@ namespace RogueTPS.UI
                     if (_game != null) _game.ChooseUpgrade(index);
                 });
 
-                _cardRarities[i] = CreateText(cardGo.transform, "", 24f, TextAlignmentOptions.Center);
-                Place(_cardRarities[i].rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -14f), new Vector2(360f, 32f));
+                // 顶部预留 150 px 高的 3D 预览区（RawImage 贴预览相机的 RenderTexture）；无预览时透明清空。
+                var previewGo = new GameObject("Preview", typeof(RectTransform), typeof(CanvasRenderer), typeof(RawImage));
+                previewGo.transform.SetParent(cardGo.transform, false);
+                RawImage preview = previewGo.GetComponent<RawImage>();
+                preview.color = new Color(1f, 1f, 1f, 0f);
+                preview.raycastTarget = false;
+                Place(preview.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
+                    new Vector2(0f, -8f), new Vector2(360f, CardPreviewHeight));
+                _cardPreviews[i] = preview;
 
-                _cardTitles[i] = CreateText(cardGo.transform, "", 38f, TextAlignmentOptions.Center);
-                Place(_cardTitles[i].rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -52f), new Vector2(360f, 56f));
+                _cardRarities[i] = CreateText(cardGo.transform, "", 22f, TextAlignmentOptions.Center);
+                Place(_cardRarities[i].rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -164f), new Vector2(360f, 30f));
 
-                _cardDescriptions[i] = CreateText(cardGo.transform, "", 26f, TextAlignmentOptions.Center);
-                Place(_cardDescriptions[i].rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -116f), new Vector2(340f, 180f));
+                _cardTitles[i] = CreateText(cardGo.transform, "", 34f, TextAlignmentOptions.Center);
+                Place(_cardTitles[i].rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -196f), new Vector2(360f, 44f));
+                _cardTitles[i].enableAutoSizing = true;
+                _cardTitles[i].fontSizeMin = 18f;
+                _cardTitles[i].fontSizeMax = 34f;
+
+                _cardDescriptions[i] = CreateText(cardGo.transform, "", 22f, TextAlignmentOptions.Center);
+                Place(_cardDescriptions[i].rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -244f), new Vector2(340f, 170f));
+                _cardDescriptions[i].enableAutoSizing = true;
+                _cardDescriptions[i].fontSizeMin = 12f;
+                _cardDescriptions[i].fontSizeMax = 22f;
             }
 
             var rerollGo = new GameObject("RerollButton", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
             rerollGo.transform.SetParent(_upgradePanel.transform, false);
-            Place(rerollGo.GetComponent<RectTransform>(), Center, Center, Center, new Vector2(0f, -320f), new Vector2(340f, 64f));
+            Place(rerollGo.GetComponent<RectTransform>(), Center, Center, Center, new Vector2(0f, -350f), new Vector2(340f, 64f));
 
             var rerollImage = rerollGo.GetComponent<Image>();
             rerollImage.color = CardColor;
