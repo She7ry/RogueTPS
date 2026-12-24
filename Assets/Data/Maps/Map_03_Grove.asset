@@ -10,10 +10,10 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 95e86e6491dbb9f4bb6b39d84da8a64c, type: 3}
-  m_Name: Map_03_ShadowMaze
+  m_Name: Map_03_Grove
   m_EditorClassIdentifier: 
-  title: "\u5E7D\u5F71\u56DE\u5ECA"
-  bossName: "\u5E7D\u5F71\u5DE8\u50CF"
+  title: "\u9A9E\u85C9\u5956\u93CB\u6944\u5AC5"
+  bossName: "\u93CB\u6940\u6E74\u5BB8\u3125\u511A"
   swarmPrefab: {fileID: 563944298870203607, guid: cf56f4d49dea7164484c16db5d68ecbe,
     type: 3}
   heavyPrefab: {fileID: 7178710013872222346, guid: 9bf6c93ee34a54b4c9a67cc6b46834c0,
@@ -24,17 +24,17 @@ MonoBehaviour:
     type: 3}
   bossPrefab: {fileID: 3276251982990592236, guid: 045d670b08640e14b854b91c720c6986,
     type: 3}
-  waveTable: {fileID: 11400000, guid: c4e643b0480dfde4eba2c0aaa38aa51f, type: 2}
+  waveTable: {fileID: 11400000, guid: f2c15880c13b06246a04e82548ee79f7, type: 2}
   waves: 5
   healthMultiplier: 1
   damageMultiplier: 1
   healOnEnter: 0.3
   bossSummonOnHalfHealth: 1
-  theme: {fileID: 11400000, guid: c45c90412f8b485408b3097a03164bc6, type: 2}
+  theme: {fileID: 11400000, guid: b970c547a9d83b84fad5a0124856ef49, type: 2}
   layout: 1
-  mazeLayout: {fileID: 11400000, guid: e9151e1985976444ca6282f6ec4a6460, type: 2}
+  mazeLayout: {fileID: 11400000, guid: 114dde74250ab3c4198d24b8c14d03eb, type: 2}
   playerSpawn: {x: 0, y: 0.1, z: 0}
   exitPosition: {x: 0, y: 0, z: 0}
   exitPrefab: {fileID: 0}
   portalColor: {r: 0.1, g: 0.89, b: 0.76, a: 1}
-  enemyTint: {r: 0.78, g: 0.62, b: 1, a: 1}
+  enemyTint: {r: 0.62, g: 0.95, b: 0.72, a: 1}

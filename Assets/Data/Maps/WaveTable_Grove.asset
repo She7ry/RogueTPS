@@ -10,7 +10,7 @@ MonoBehaviour:
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 3ccee3a63b2c2da488905f268de638aa, type: 3}
-  m_Name: WaveTable_ShadowMaze
+  m_Name: WaveTable_Grove
   m_EditorClassIdentifier: 
   rows:
   - wave: 1

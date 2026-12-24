@@ -1,0 +1,52 @@
+%YAML 1.1
+%TAG !u! tag:yousandi.cn,2023:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ddc899587f807974a949a337eb3441b1, type: 3}
+  m_Name: MazeLayout_Grove
+  m_EditorClassIdentifier: 
+  columns: 9
+  rows: 9
+  corridorWidth: 2
+  cellSize: 5.5
+  wallHeight: 6
+  seed: 4401
+  braidRatio: 0.25
+  roomCount: 6
+  roomMinCells: 2
+  roomMaxCells: 3
+  startRoomCells: 2
+  bossRoomCells: 2
+  wallPrefabs:
+  - {fileID: 4425523742474356772, guid: ad9bdf5ca7d9a09448837417e7ca6619, type: 3}
+  - {fileID: 8715500091529597971, guid: 462f03d48c2094847906221f4ad2d6c3, type: 3}
+  - {fileID: 6404660516837369295, guid: 123c382e09645f445b3a25a07795db58, type: 3}
+  - {fileID: 1647311066940701405, guid: acbe404c8cebee341ad5458d11967be0, type: 3}
+  - {fileID: 4136531250625176107, guid: 34034b8050a21f44987812f3fcde6728, type: 3}
+  - {fileID: 5919881331132902317, guid: ba7b2e77673c75542abd19a7396dc03f, type: 3}
+  wallEdgePrefabs:
+  - {fileID: 17556114924015985, guid: 23bf4f6878d73fa4fbd53d5a7cc9e527, type: 3}
+  - {fileID: 2509603416711053408, guid: d150a76c3359bdf418a84a91eba5a3da, type: 3}
+  - {fileID: 2557224649252762925, guid: f63fe2fb1d2828a499f18bc058ccf85f, type: 3}
+  wallPropsPerCell: 2.2
+  wallPropScaleRange: {x: 0.85, y: 1.25}
+  bossGatePrefab: {fileID: 0}
+  roomPropPrefabs:
+  - {fileID: 2998907438152484586, guid: 23658928f8732814297a9af5d7792f83, type: 3}
+  - {fileID: 7858687274796512690, guid: e0e43970c43d9334b9cc5c2b8cf1b5c2, type: 3}
+  - {fileID: 7282468885643963567, guid: d734c44cd6e2ad148b910566fbf66d7d, type: 3}
+  - {fileID: 2509603416711053408, guid: d150a76c3359bdf418a84a91eba5a3da, type: 3}
+  propsPerRoom: 4
+  groundMaterial: {fileID: 2100000, guid: 635089181fc93204c85037806a790606, type: 2}
+  roomFloorMaterial: {fileID: 2100000, guid: 80ca3f5409b6e0e44aad6814f20e70a5, type: 2}
+  groundColor: {r: 0.16, g: 0.2, b: 0.14, a: 1}
+  roomFloorColor: {r: 0.24, g: 0.22, b: 0.16, a: 1}
+  minSpawnCells: 3
+  maxSpawnCells: 12

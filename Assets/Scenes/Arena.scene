@@ -215,10 +215,13 @@ MonoBehaviour:
     type: 3}
   hurtShake: 0.25
   rerollsPerRun: 3
+  weaponCardChance: 0.3
+  returnToHubOnDeath: 1
+  hubSceneName: Hub
   maps:
   - {fileID: 0}
   - {fileID: 11400000, guid: bf5a0192e2243c24b9ed4a14e1e9b1b7, type: 2}
-  - {fileID: 11400000, guid: c4c276f83ac707e4297f0ab00eba99ce, type: 2}
+  - {fileID: 11400000, guid: 0282d3566a92c764ab4443acf8668cb8, type: 2}
 --- !u!114 &1063511324
 MonoBehaviour:
   m_ObjectHideFlags: 0
