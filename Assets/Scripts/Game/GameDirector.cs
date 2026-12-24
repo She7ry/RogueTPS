@@ -636,9 +636,10 @@ namespace RogueTPS.Game
         {
             switch (upgrade.Effect)
             {
-                // 武器数值类（伤害 / 射速 / 暴击率 / 暴击伤害 / 多重射击 / 每层弹丸 / 击杀回血 / 击退 / 溅射）：统一走数值模型。
+                // 武器数值类（伤害 / 射速 / 散布 / 暴击率 / 暴击伤害 / 多重射击 / 每层弹丸 / 击杀回血 / 击退 / 溅射）：统一走数值模型。
                 case UpgradeEffect.Damage:
                 case UpgradeEffect.FireRate:
+                case UpgradeEffect.Spread:
                 case UpgradeEffect.CritChance:
                 case UpgradeEffect.CritDamage:
                 case UpgradeEffect.Multishot:

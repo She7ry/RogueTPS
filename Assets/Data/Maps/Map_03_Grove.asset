@@ -12,8 +12,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 95e86e6491dbb9f4bb6b39d84da8a64c, type: 3}
   m_Name: Map_03_Grove
   m_EditorClassIdentifier: 
-  title: "\u9A9E\u85C9\u5956\u93CB\u6944\u5AC5"
-  bossName: "\u93CB\u6940\u6E74\u5BB8\u3125\u511A"
+  title: "\u5E7D\u5F71\u6797\u82D1"
+  bossName: "\u6797\u5730\u5DE8\u50CF"
   swarmPrefab: {fileID: 563944298870203607, guid: cf56f4d49dea7164484c16db5d68ecbe,
     type: 3}
   heavyPrefab: {fileID: 7178710013872222346, guid: 9bf6c93ee34a54b4c9a67cc6b46834c0,

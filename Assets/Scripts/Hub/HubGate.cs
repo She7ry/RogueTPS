@@ -6,7 +6,7 @@ namespace RogueTPS.Hub
     /// <summary>
     /// 营门：营地北侧的发光石门，玩家走近后由 HubDirector 判定按 E 进入幽影林苑。
     /// 没配 gatePrefab 时用代码搭：两根石柱 + 横梁 + 半透明加法门帘 + 点光 + 挡人的门框碰撞。
-    /// 门帘和点光在 Update 里缓慢呼吸；PlayEnter 只播一次入口音并闪一下。
+    /// 门帘（只有代码搭的门有）和点光在 Update 里缓慢呼吸；PlayEnter 只播一次入口音并闪一下。
     /// </summary>
     public sealed class HubGate : MonoBehaviour
     {
@@ -49,6 +49,10 @@ namespace RogueTPS.Hub
                 instance.name = "HubGate";
                 HubGate gate = instance.GetComponent<HubGate>();
                 if (gate == null) gate = instance.AddComponent<HubGate>();
+
+                // 素材包的门模型不带门帘和灯：补一盏门前点光，门口才会被照亮、进门时也会闪一下。
+                // 门帘贴图依赖门洞尺寸，模型门的门洞不固定，这里不补。
+                gate._light = AddGateLight(instance.transform);
                 return gate;
             }
 
@@ -126,9 +130,17 @@ namespace RogueTPS.Hub
             blocker.transform.localPosition = new Vector3(0f, 2.2f, 0f);
             blocker.AddComponent<BoxCollider>().size = new Vector3(3.3f, 4.4f, 0.6f);
 
-            // 点光挂在门正面一侧（本地 +Z 朝营地中心），照亮门前地面。
+            HubGate gate = root.AddComponent<HubGate>();
+            gate._veilMaterial = veilMaterial;
+            gate._light = AddGateLight(root.transform);
+            return gate;
+        }
+
+        /// <summary>门正面一侧（本地 +Z）挂一盏暖色点光照亮门前地面；呼吸和进门闪光在 Update 里改它的强度。</summary>
+        private static Light AddGateLight(Transform parent)
+        {
             var lightGo = new GameObject("GateLight");
-            lightGo.transform.SetParent(root.transform, false);
+            lightGo.transform.SetParent(parent, false);
             lightGo.transform.localPosition = new Vector3(0f, 2.6f, 0.9f);
             var light = lightGo.AddComponent<Light>();
             light.type = LightType.Point;
@@ -136,11 +148,7 @@ namespace RogueTPS.Hub
             light.range = 14f;
             light.intensity = LightBaseIntensity;
             light.shadows = LightShadows.None;
-
-            HubGate gate = root.AddComponent<HubGate>();
-            gate._veilMaterial = veilMaterial;
-            gate._light = light;
-            return gate;
+            return light;
         }
 
         private static void AddStone(Transform parent, Material material, string stoneName, Vector3 localPosition, Vector3 localScale)

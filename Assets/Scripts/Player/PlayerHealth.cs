@@ -43,7 +43,7 @@ namespace RogueTPS.Player
         /// <summary>参数：当前生命、最大生命。</summary>
         public event Action<float, float> Changed;
 
-        /// <summary>参数：本次受到的伤害（护甲结算后、护盾吸收前）。只在真的受到伤害时触发，回血不触发。</summary>
+        /// <summary>参数：本次实际扣到生命上的伤害（护甲结算、护盾吸收之后的剩余值，护盾全额吸收时为 0）。每次受击都触发，回血不触发。</summary>
         public event Action<float> Damaged;
 
         /// <summary>参数：当前护盾、最大护盾。</summary>

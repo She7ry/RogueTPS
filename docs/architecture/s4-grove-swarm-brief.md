@@ -246,3 +246,7 @@ namespace RogueTPS.Talents
 5. **武器架预览（3.11）**：`HubDirector` 在搭建武器架前给 `WeaponPreviewRig.PlayerPrefabSource` 赋值；Hub 场景没有 `HudController`，不会有人兜底赋值。
 6. **迷宫生成（3.6）**：`MazeBuilder.ExpandToPhysical` 补开了分隔带交叉格，否则房间中心会立着墙柱、玩家出生即穿地；出生格不可走时回退到房间内最近的可走格。
 7. **构建顺序**：`EditorBuildSettings` 中 `Hub.scene` 排在第 0 位，打包后的游戏从营地启动，经营门进入关卡。
+8. **改装卡描述（3.8）**：实现为不含具体等级的通用文案「当前武器升 1 级：每级伤害 +12%、射速 +6%，可叠加，最高 Mk.V」。契约里固定写「Mk.II」在武器已有等级时会误导。
+9. **散布修正（3.8）**：`FireRate` 效果本身不再附带降散布；新增 `UpgradeEffect.Spread`，「疾风装填」以次效果（`Spread −0.25`）携带散布修正。否则「快速扳机」「枪林弹雨」会在描述之外额外获得降散布。
+10. **`PlayerHealth.Damaged`（3.8）**：参数是护甲结算、护盾吸收之后实际扣除的生命（护盾全额吸收时为 0），每次受击都会触发；震屏等订阅方不依赖具体数值。
+11. **已知限制**：`MazeBuilder` 在常规放置失败后的 Boss 房兜底不校验与出生房的重叠，只有极小的自定义布局（例如 3×3 逻辑格）才可能触发；`MazeLayout_Grove`（9×9）不会走到该分支。

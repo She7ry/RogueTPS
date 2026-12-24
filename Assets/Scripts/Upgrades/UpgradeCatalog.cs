@@ -41,7 +41,9 @@ namespace RogueTPS.Upgrades
         /// <summary>当前武器改装等级 +1（Mk 等级，上限由 GameDirector.MaxWeaponLevel 控制）。</summary>
         WeaponUpgrade,
         /// <summary>击退冲量加成比例（震荡弹）。</summary>
-        Knockback
+        Knockback,
+        /// <summary>散布修正（比例，可为负）：只改散布、不动射速；目前只作为「疾风装填」的次效果使用。</summary>
+        Spread
     }
 
     /// <summary>稀有度：决定卡片颜色、标签，以及被抽到的权重。</summary>
@@ -359,8 +361,9 @@ namespace RogueTPS.Upgrades
                     maxStacks: 2, requires: critChance),
                 new UpgradeDefinition("猎杀本能", "击杀后 3 秒内暴击率 +15%，最多叠 3 层", UpgradeEffect.HuntInstinct, 0.15f, UpgradeRarity.Rare, null,
                     maxStacks: 1),
+                // 散布修正放在次效果里：射速效果本身不再附带降散布，否则「快速扳机」「枪林弹雨」会超出描述变强。
                 new UpgradeDefinition("疾风装填", "射速 +25%，散布 −25%", UpgradeEffect.FireRate, 0.25f, UpgradeRarity.Rare, null,
-                    maxStacks: 2),
+                    maxStacks: 2, secondaryEffect: UpgradeEffect.Spread, secondaryValue: -0.25f),
                 new UpgradeDefinition("弹幕风暴", "每层多重射击额外 +1 弹丸（霰弹 +2）", UpgradeEffect.PelletPerMultishot, 1f, UpgradeRarity.Epic, null,
                     maxStacks: 1, requires: multishot),
                 new UpgradeDefinition("压制", "连续命中同一敌人每次 +8% 伤害，最多 5 层，换目标重置", UpgradeEffect.Suppression, 0.08f, UpgradeRarity.Epic, null,

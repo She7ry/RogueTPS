@@ -22,7 +22,7 @@ namespace RogueTPS.Upgrades
         public int PelletPerMultishotAdd; // 绝对：每层多重射击额外弹丸数
 
         /// <summary>
-        /// 把一张增益卡翻译成数值修正。只认武器数值类的效果（伤害、射速、暴击率/暴击伤害、多重射击、
+        /// 把一张增益卡翻译成数值修正。只认武器数值类的效果（伤害、射速、散布、暴击率/暴击伤害、多重射击、
         /// 每层多重弹丸、击杀回血、击退、溅射）；玩家属性（生命上限、移速）、条件型、护盾/荆棘/护甲、
         /// 改装卡与武器卡返回 false，result 为空修正。
         /// </summary>
@@ -35,9 +35,10 @@ namespace RogueTPS.Upgrades
                     result.DamageAdd = value;
                     return true;
                 case UpgradeEffect.FireRate:
-                    // S4 疾风装填：射速效果同时按同比例降低散布。
                     result.FireRateAdd = value;
-                    result.SpreadAdd = -value;
+                    return true;
+                case UpgradeEffect.Spread:
+                    result.SpreadAdd = value;
                     return true;
                 case UpgradeEffect.CritChance:
                     result.CritChanceAdd = value;
