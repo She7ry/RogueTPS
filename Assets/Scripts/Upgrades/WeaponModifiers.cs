@@ -11,15 +11,20 @@ namespace RogueTPS.Upgrades
         public float DamageAdd;        // 比例：0.25 = +25%
         public float FireRateAdd;      // 比例
         public float RangeAdd;         // 比例（预留）
-        public float SpreadAdd;        // 比例，可为负（预留）
-        public float KnockbackAdd;     // 比例（预留）
+        public float SpreadAdd;        // 比例，可为负
+        public float KnockbackAdd;     // 比例
         public float CritChanceAdd;    // 绝对
         public int MultishotAdd;       // 绝对
         public float LifeOnKillAdd;    // 绝对
+        public float CritDamageAdd;    // 比例：0.5 = 暴击倍率 +50%
+        public float SplashRadiusAdd;  // 绝对（米）：无溅射武器的默认半径之上再加
+        public float SplashRatioAdd;   // 比例：0.35 = 溅射伤害 +35%
+        public int PelletPerMultishotAdd; // 绝对：每层多重射击额外弹丸数
 
         /// <summary>
-        /// 把一张增益卡翻译成数值修正。只认武器数值类的效果（伤害、射速、暴击率、多重射击、击杀回血）；
-        /// 玩家属性（生命上限、移速）、条件型和武器卡返回 false，result 为空修正。
+        /// 把一张增益卡翻译成数值修正。只认武器数值类的效果（伤害、射速、暴击率/暴击伤害、多重射击、
+        /// 每层多重弹丸、击杀回血、击退、溅射）；玩家属性（生命上限、移速）、条件型、护盾/荆棘/护甲、
+        /// 改装卡与武器卡返回 false，result 为空修正。
         /// </summary>
         public static bool TryFromEffect(UpgradeEffect effect, float value, out WeaponModifiers result)
         {
@@ -30,13 +35,27 @@ namespace RogueTPS.Upgrades
                     result.DamageAdd = value;
                     return true;
                 case UpgradeEffect.FireRate:
+                    // S4 疾风装填：射速效果同时按同比例降低散布。
                     result.FireRateAdd = value;
+                    result.SpreadAdd = -value;
                     return true;
                 case UpgradeEffect.CritChance:
                     result.CritChanceAdd = value;
                     return true;
+                case UpgradeEffect.CritDamage:
+                    result.CritDamageAdd = value;
+                    return true;
                 case UpgradeEffect.Multishot:
                     result.MultishotAdd = Mathf.RoundToInt(value);
+                    return true;
+                case UpgradeEffect.PelletPerMultishot:
+                    result.PelletPerMultishotAdd = Mathf.RoundToInt(value);
+                    return true;
+                case UpgradeEffect.Splash:
+                    result.SplashRatioAdd = value;
+                    return true;
+                case UpgradeEffect.Knockback:
+                    result.KnockbackAdd = value;
                     return true;
                 case UpgradeEffect.LifeOnKill:
                     result.LifeOnKillAdd = value;
@@ -57,6 +76,10 @@ namespace RogueTPS.Upgrades
             CritChanceAdd += other.CritChanceAdd;
             MultishotAdd += other.MultishotAdd;
             LifeOnKillAdd += other.LifeOnKillAdd;
+            CritDamageAdd += other.CritDamageAdd;
+            SplashRadiusAdd += other.SplashRadiusAdd;
+            SplashRatioAdd += other.SplashRatioAdd;
+            PelletPerMultishotAdd += other.PelletPerMultishotAdd;
         }
 
         public void Clear()
@@ -69,6 +92,10 @@ namespace RogueTPS.Upgrades
             CritChanceAdd = 0f;
             MultishotAdd = 0;
             LifeOnKillAdd = 0f;
+            CritDamageAdd = 0f;
+            SplashRadiusAdd = 0f;
+            SplashRatioAdd = 0f;
+            PelletPerMultishotAdd = 0;
         }
     }
 }

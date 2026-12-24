@@ -39,6 +39,23 @@ namespace RogueTPS.Maps
         public float LowHealthDamageBonus;
         public float KillFrenzyBonus;
 
+        /// <summary>各把枪的改装等级（Mk 等级，1 = Mk.I）。没记录的枪按 1 级算。</summary>
+        public Dictionary<string, int> WeaponLevels;
+
+        /// <summary>ConditionalBuffs.ExportState 导出的跨图条件增益（顺序见 ConditionalBuffs）。</summary>
+        public float[] ConditionalState;
+
+        /// <summary>本局是否已经应用过天赋加成（每局只应用一次，切图不重复加）。</summary>
+        public bool TalentsApplied;
+
+        /// <summary>护盾 / 护甲 / 荆棘的跨图快照。</summary>
+        public float MaxShield;
+        public float Shield;
+        public float ShieldRegenPerSecond = 10f;
+        public float ShieldRegenDelay = 4f;
+        public float Armor;
+        public float ThornsDamage;
+
         /// <summary>新建（或取回）本局状态对象。</summary>
         public static RunState Create()
         {

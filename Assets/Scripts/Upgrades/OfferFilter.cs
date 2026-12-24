@@ -3,7 +3,7 @@ using System.Collections.Generic;
 namespace RogueTPS.Upgrades
 {
     /// <summary>
-    /// 发牌过滤器：候选池在抽卡前按"排除、当前武器类别、叠加上限、是否只要 Buff"过滤。
+    /// 发牌过滤器：候选池在抽卡前按"排除、当前武器类别、叠加上限、前置卡、是否只要 Buff、武器类卡数量"过滤。
     /// 空池兜底时由调用方逐级放宽 IgnoreStacks / IgnoreScope。
     /// </summary>
     public sealed class OfferFilter
@@ -11,7 +11,7 @@ namespace RogueTPS.Upgrades
         /// <summary>玩家当前武器的类别：专有卡只在持有同类武器时出现（R1）。</summary>
         public WeaponType CurrentWeaponType;
 
-        /// <summary>已选卡片的层数（按引用查）；null 表示不做叠满过滤。</summary>
+        /// <summary>已选卡片的层数（按引用查）；null 表示不做叠满 / 前置过滤。</summary>
         public IReadOnlyDictionary<UpgradeDefinition, int> Stacks;
 
         /// <summary>本次不出现的卡（上一批候选、当前已经拿着的武器卡）。</summary>
@@ -26,11 +26,44 @@ namespace RogueTPS.Upgrades
         /// <summary>空池兜底：忽略专有卡的类别过滤。</summary>
         public bool IgnoreScope;
 
+        /// <summary>空池兜底：忽略前置卡过滤（默认不允许）。</summary>
+        public bool IgnoreRequires;
+
+        /// <summary>每批最多几张武器类卡（换枪卡 + 改装卡）；-1 = 不限。</summary>
+        public int MaxWeaponCards = -1;
+
+        /// <summary>只允许武器改装卡进候选（挑「武器类卡」名额的改装侧时用）。</summary>
+        public bool WeaponUpgradeOnly;
+
+        /// <summary>玩家当前拿着的武器模型名：改装卡只匹配这把枪；空 = 不按名字过滤。</summary>
+        public string CurrentWeaponName;
+
+        /// <summary>当前武器的改装等级（1 = Mk.I）。</summary>
+        public int WeaponLevel = 1;
+
+        /// <summary>改装等级上限（GameDirector.MaxWeaponLevel）；达到后改装卡不再进候选。</summary>
+        public int MaxWeaponLevel;
+
         public bool Allows(UpgradeDefinition candidate)
         {
             if (candidate == null) return false;
             if (Contains(Exclude, candidate)) return false;
-            if (BuffOnly && candidate.IsWeapon) return false;
+            if (BuffOnly && candidate.IsWeaponCard) return false;
+            if (WeaponUpgradeOnly && !candidate.IsWeaponUpgrade) return false;
+
+            // 改装卡：只认当前拿着的枪，且等级未满。
+            if (candidate.IsWeaponUpgrade)
+            {
+                if (!string.IsNullOrEmpty(CurrentWeaponName) && candidate.UpgradeTargetWeaponName != CurrentWeaponName) return false;
+                if (MaxWeaponLevel > 0 && WeaponLevel >= MaxWeaponLevel) return false;
+            }
+
+            // 前置卡：必须在 Stacks 里拿过且层数 > 0。
+            if (!IgnoreRequires && candidate.Requires != null)
+            {
+                bool met = Stacks != null && Stacks.TryGetValue(candidate.Requires, out int requiredStacks) && requiredStacks > 0;
+                if (!met) return false;
+            }
 
             // R1：玩家当前没有这类武器时，专有卡不进候选池。
             if (!IgnoreScope && candidate.Scope == UpgradeScope.Exclusive && !candidate.AppliesTo(CurrentWeaponType)) return false;

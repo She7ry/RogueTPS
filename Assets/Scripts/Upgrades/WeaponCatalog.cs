@@ -155,5 +155,14 @@ namespace RogueTPS.Upgrades
             if (weapon == null) return null;
             return new UpgradeDefinition(weapon.Title, weapon.Description, UpgradeEffect.Weapon, 0f, weapon.Rarity, weapon);
         }
+
+        /// <summary>武器改装卡：每把枪一张，只给当前手持且未满 Mk.V 的枪加 1 级。</summary>
+        public static UpgradeDefinition CreateUpgradeCard(WeaponDefinition weapon)
+        {
+            if (weapon == null) return null;
+            string title = $"{weapon.Title} 改装";
+            const string description = "当前武器升 1 级：每级伤害 +12%、射速 +6%，可叠加，最高 Mk.V";
+            return UpgradeDefinition.WeaponUpgrade(title, description, weapon.Name, weapon.Rarity);
+        }
     }
 }

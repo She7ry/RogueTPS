@@ -5,6 +5,7 @@ using RogueTPS.Arena;
 using RogueTPS.Audio;
 using RogueTPS.Cameras;
 using RogueTPS.Characters;
+using RogueTPS.Enemies;
 using RogueTPS.Inputs;
 using RogueTPS.Maps;
 using RogueTPS.Player;
@@ -40,12 +41,27 @@ namespace RogueTPS.Game
         [SerializeField] private GameObject playerPrefab;
         [SerializeField] private float hurtShake = 0.25f;
         [SerializeField] private int rerollsPerRun = 3;
+        [Tooltip("每批候选出现 1 张武器类卡（改装卡 / 换枪卡）的概率；否则 3 张全是 Buff。")]
+        [SerializeField, Range(0f, 1f)] private float weaponCardChance = 0.3f;
+        [Tooltip("玩家死亡后按 R 回营地（false = 重载当前地图）。")]
+        [SerializeField] private bool returnToHubOnDeath = true;
+        [SerializeField] private string hubSceneName = "Hub";
 
         [Tooltip("按顺序排列的地图。第 1 张留空时用代码默认的「冰封科研站」；整张数组留空时只有这一张。")]
         [SerializeField] private MapDefinition[] maps;
 
+        /// <summary>武器改装等级上限（Mk.V）。</summary>
+        public const int MaxWeaponLevel = 5;
+        /// <summary>每升 1 级（Mk）的伤害加成比例。</summary>
+        private const float WeaponLevelDamageBonus = 0.12f;
+        /// <summary>每升 1 级（Mk）的射速加成比例。</summary>
+        private const float WeaponLevelFireRateBonus = 0.06f;
+        /// <summary>武器类卡里改装卡 : 换枪卡 的权重比。</summary>
+        private const float WeaponUpgradeToSwapWeight = 3f;
+
         private float _phaseTimer;
         private bool _exitPending;
+        private bool _talentsApplied;
         private UpgradeDefinition[] _offer;
         private CharacterVisual _visual;
         private ConditionalBuffs _conditionalBuffs;
@@ -53,6 +69,7 @@ namespace RogueTPS.Game
         private static readonly UpgradeDefinition[] NoOffer = new UpgradeDefinition[0];
         private readonly Dictionary<UpgradeDefinition, int> _stacks = new Dictionary<UpgradeDefinition, int>();
         private readonly List<UpgradeDefinition> _buffOrder = new List<UpgradeDefinition>();
+        private readonly Dictionary<string, int> _weaponLevels = new Dictionary<string, int>();
 
         /// <summary>三选一全是武器卡时，最多整体重抽几次。</summary>
         private const int MaxWeaponOnlyRedraws = 3;
@@ -108,6 +125,48 @@ namespace RogueTPS.Game
 
         /// <summary>当前武器的类别（冲刺 1 发牌过滤专有卡时用）；名字对不上时为 Undefined。</summary>
         public WeaponType CurrentWeaponType => CurrentWeapon != null ? CurrentWeapon.WeaponType : WeaponType.Undefined;
+
+        /// <summary>当前武器的改装等级（1 = Mk.I，最高 MaxWeaponLevel）。</summary>
+        public int WeaponLevel => GetWeaponLevel(CurrentWeaponName);
+
+        /// <summary>某把枪的改装等级；没记录的枪按 1 级算。</summary>
+        public int GetWeaponLevel(string weaponName)
+        {
+            if (string.IsNullOrEmpty(weaponName)) return 1;
+            return _weaponLevels.TryGetValue(weaponName, out int level) ? Mathf.Clamp(level, 1, MaxWeaponLevel) : 1;
+        }
+
+        /// <summary>当前武器标题（HUD 用），2 级以上带 Mk 后缀，如「突击步枪 Mk.III」；Mk.I 不显示后缀。</summary>
+        public string CurrentWeaponTitle
+        {
+            get
+            {
+                string title = CurrentWeapon != null ? CurrentWeapon.Title : CurrentWeaponName;
+                int level = WeaponLevel;
+                return level <= 1 ? title : $"{title} Mk.{RomanLevel(level)}";
+            }
+        }
+
+        /// <summary>天赋用：开局把当前武器的改装等级提高 levels 级（封顶 MaxWeaponLevel）。</summary>
+        public void GrantWeaponLevels(int levels)
+        {
+            int add = Mathf.Max(0, levels);
+            if (add <= 0 || string.IsNullOrEmpty(CurrentWeaponName)) return;
+            SetWeaponLevel(CurrentWeaponName, GetWeaponLevel(CurrentWeaponName) + add);
+        }
+
+        /// <summary>天赋用：本局重掷次数 +count。</summary>
+        public void AddRerolls(int count)
+        {
+            RerollsRemaining += Mathf.Max(0, count);
+        }
+
+        /// <summary>死亡面板的提示文案：回营地还是重开当前地图。</summary>
+        public string RestartHint => returnToHubOnDeath ? "按 R 返回营地" : "按 R 重新开始";
+
+        /// <summary>武器类卡里，换枪卡 / 改装卡的权重倍数（天赋「寻宝者 / 改装匠」可改）。</summary>
+        public float WeaponSwapCardWeightMultiplier { get; set; } = 1f;
+        public float WeaponUpgradeCardWeightMultiplier { get; set; } = 1f;
 
         /// <summary>本局还能重掷几次。</summary>
         public int RerollsRemaining { get; private set; }
@@ -201,7 +260,26 @@ namespace RogueTPS.Game
                 ? arena.PlayerSpawn
                 : (CurrentMap != null ? CurrentMap.playerSpawn : new Vector3(0f, 0.1f, 0f));
             SpawnPlayer(playerSpawn);
+
+            // 先读回本局状态（血量 / 武器 / 改装等级 / 增益），再在新一局的第一张图上叠加天赋加成：
+            // 顺序反了，RestoreFrom 会把天赋给的血量、武器等级和通用修正全部覆盖回存档值。
+            // 换图时 TalentsApplied 已为 true，不重复应用（天赋效果已随 RunState 存档带到下一张图）。
             if (run != null) RestoreFrom(run);
+
+            bool talentsApplied = run != null && run.TalentsApplied;
+            if (!talentsApplied)
+            {
+                UpgradeCatalog.ResetRarityBonuses();
+                RogueTPS.Talents.TalentTree.ApplyTo(this);
+                if (run != null) run.TalentsApplied = true;
+            }
+            _talentsApplied = true;
+
+            // 换枪 / 改装卡的权重倍数挂在本实例上、不进 RunState 存档：换图后的新实例要按天赋等级重设，
+            // 否则「寻宝者 / 改装匠」只在第一张图生效（其余天赋效果已随存档带到下一张图）。
+            WeaponSwapCardWeightMultiplier = RogueTPS.Talents.TalentTree.WeaponCardWeightMultiplier;
+            WeaponUpgradeCardWeightMultiplier = RogueTPS.Talents.TalentTree.UpgradeCardWeightMultiplier;
+
             if (hud != null) hud.Bind(this);
         }
 
@@ -277,9 +355,9 @@ namespace RogueTPS.Game
             UpgradeDefinition chosen = _offer[index];
             ApplyUpgrade(chosen);
 
-            // 层数字典只记非武器卡（武器卡靠"当前武器卡不出"排除，没有叠满的概念）。
-            // 武器卡的 BuffsChanged 由换枪事件发出，这里不重复触发。
-            if (!chosen.IsWeapon)
+            // 层数字典只记非武器卡（武器卡靠"当前武器卡不出"排除，没有叠满的概念；改装卡靠改装等级过滤）。
+            // 武器卡的 BuffsChanged 由换枪事件发出，改装卡的由 SetWeaponLevel 发出，这里不重复触发。
+            if (!chosen.IsWeapon && !chosen.IsWeaponUpgrade)
             {
                 if (_stacks.TryGetValue(chosen, out int stacks)) _stacks[chosen] = stacks + 1;
                 else
@@ -356,54 +434,146 @@ namespace RogueTPS.Game
         }
 
         /// <summary>
-        /// 发牌：按当前武器类别、已选层数过滤候选后抽 3 张；全是武器卡时最多整体重抽 3 次，
-        /// 仍全是武器卡则把最后一张换成按权重抽出的 Buff 卡。候选池被过滤空时逐级放宽（先放叠满、再放类别），
-        /// 仍为空则返回空数组，由调用方跳过本次发牌（R5）。
+        /// 发牌（S4 规则）：random &lt; weaponCardChance 时含恰好 1 张武器类卡（改装卡 : 换枪卡 = 3 : 1，
+        /// 改装卡不可用时才给换枪卡），其余为 Buff；否则 3 张全是 Buff。保留「全是武器卡」整体重抽兜底，
+        /// Buff 池被过滤空时逐级放宽（先放叠满、再放类别），仍无法凑出候选则返回空数组由调用方跳过本次发牌（R5）。
         /// </summary>
         private UpgradeDefinition[] DrawOffer(IReadOnlyList<UpgradeDefinition> source, IReadOnlyList<UpgradeDefinition> previous)
         {
+            IReadOnlyList<UpgradeDefinition> candidates = source ?? UpgradeCatalog.All;
+
             var exclude = new List<UpgradeDefinition>();
             if (previous != null) exclude.AddRange(previous);
             UpgradeDefinition currentCard = UpgradeCatalog.FindWeaponCard(CurrentWeaponName);
             if (currentCard != null && !exclude.Contains(currentCard)) exclude.Add(currentCard);
 
-            var filter = new OfferFilter
-            {
-                CurrentWeaponType = CurrentWeaponType,
-                Stacks = _stacks,
-                Exclude = exclude,
-                BuffOnly = false,
-            };
-
-            List<UpgradeDefinition> offer;
+            var offer = new List<UpgradeDefinition>();
             int draws = 0;
+            float chance = Mathf.Clamp01(weaponCardChance);
             do
             {
-                offer = UpgradeCatalog.PickRandom(3, filter, source);
+                offer.Clear();
+                bool wantWeapon = UnityEngine.Random.value < chance;
+                int buffCount = wantWeapon ? 2 : 3;
+
+                var buffFilter = new OfferFilter
+                {
+                    CurrentWeaponType = CurrentWeaponType,
+                    Stacks = _stacks,
+                    Exclude = exclude,
+                    BuffOnly = true,
+                    MaxWeaponCards = 0,
+                };
+
+                List<UpgradeDefinition> buffs = UpgradeCatalog.PickRandom(buffCount, buffFilter, candidates);
+                if (buffs.Count == 0)
+                {
+                    buffFilter.IgnoreStacks = true;
+                    buffs = UpgradeCatalog.PickRandom(buffCount, buffFilter, candidates);
+                }
+                if (buffs.Count == 0)
+                {
+                    buffFilter.IgnoreScope = true;
+                    buffs = UpgradeCatalog.PickRandom(buffCount, buffFilter, candidates);
+                }
+                offer.AddRange(buffs);
+
+                if (wantWeapon)
+                {
+                    UpgradeDefinition weaponCard = PickWeaponCardForOffer(candidates, exclude);
+                    if (weaponCard != null) offer.Add(weaponCard);
+                }
                 draws++;
             }
             while (IsAllWeapons(offer) && draws <= 1 + MaxWeaponOnlyRedraws);
             LastOfferRedrawCount = draws - 1;
 
-            if (offer.Count == 0)
-            {
-                filter.IgnoreStacks = true;
-                offer = UpgradeCatalog.PickRandom(3, filter, source);
-            }
-            if (offer.Count == 0)
-            {
-                filter.IgnoreScope = true;
-                offer = UpgradeCatalog.PickRandom(3, filter, source);
-            }
             if (offer.Count == 0) return new UpgradeDefinition[0];
 
             if (IsAllWeapons(offer))
             {
-                filter.BuffOnly = true;
-                List<UpgradeDefinition> buff = UpgradeCatalog.PickRandom(1, filter, source);
+                var buffFilter = new OfferFilter
+                {
+                    CurrentWeaponType = CurrentWeaponType,
+                    Stacks = _stacks,
+                    Exclude = exclude,
+                    BuffOnly = true,
+                    MaxWeaponCards = 0,
+                };
+                List<UpgradeDefinition> buff = UpgradeCatalog.PickRandom(1, buffFilter, candidates);
                 if (buff.Count > 0) offer[offer.Count - 1] = buff[0];
             }
             return offer.ToArray();
+        }
+
+        /// <summary>
+        /// 挑本批的武器类卡：改装卡与换枪卡按 3:1 权重二选一；改装卡必须匹配当前武器且未到 MaxWeaponLevel，
+        /// 没有可用的改装卡时才轮到换枪卡。两边都不可用时返回 null（本批全是 Buff）。
+        /// </summary>
+        private UpgradeDefinition PickWeaponCardForOffer(IReadOnlyList<UpgradeDefinition> candidates, List<UpgradeDefinition> exclude)
+        {
+            var upgradeCards = new List<UpgradeDefinition>();
+            var swapCards = new List<UpgradeDefinition>();
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                UpgradeDefinition candidate = candidates[i];
+                if (candidate.IsWeaponUpgrade) upgradeCards.Add(candidate);
+                else if (candidate.IsWeapon) swapCards.Add(candidate);
+            }
+
+            var upgradeFilter = new OfferFilter
+            {
+                CurrentWeaponType = CurrentWeaponType,
+                Stacks = _stacks,
+                Exclude = exclude,
+                WeaponUpgradeOnly = true,
+                CurrentWeaponName = CurrentWeaponName,
+                WeaponLevel = WeaponLevel,
+                MaxWeaponLevel = MaxWeaponLevel,
+                MaxWeaponCards = 1,
+            };
+            var swapFilter = new OfferFilter
+            {
+                CurrentWeaponType = CurrentWeaponType,
+                Stacks = _stacks,
+                Exclude = exclude,
+                MaxWeaponCards = 1,
+            };
+
+            bool hasUpgrade = AnyAllowed(upgradeCards, upgradeFilter);
+            bool hasSwap = AnyAllowed(swapCards, swapFilter);
+            if (!hasUpgrade && !hasSwap) return null;
+
+            float upgradeWeight = hasUpgrade ? WeaponUpgradeToSwapWeight * Mathf.Max(0f, WeaponUpgradeCardWeightMultiplier) : 0f;
+            float swapWeight = hasSwap ? Mathf.Max(0f, WeaponSwapCardWeightMultiplier) : 0f;
+
+            bool pickUpgrade;
+            if (upgradeWeight <= 0f && swapWeight <= 0f) pickUpgrade = hasUpgrade;
+            else if (swapWeight <= 0f) pickUpgrade = true;
+            else if (upgradeWeight <= 0f) pickUpgrade = false;
+            else pickUpgrade = UnityEngine.Random.value < upgradeWeight / (upgradeWeight + swapWeight);
+
+            List<UpgradeDefinition> picked = pickUpgrade
+                ? UpgradeCatalog.PickRandom(1, upgradeFilter, upgradeCards)
+                : UpgradeCatalog.PickRandom(1, swapFilter, swapCards);
+
+            // 权重筛完后若一侧意外为空，退回另一侧，保证「有可用武器卡就尽量给」。
+            if (picked.Count == 0)
+            {
+                picked = pickUpgrade
+                    ? UpgradeCatalog.PickRandom(1, swapFilter, swapCards)
+                    : UpgradeCatalog.PickRandom(1, upgradeFilter, upgradeCards);
+            }
+            return picked.Count > 0 ? picked[0] : null;
+        }
+
+        private static bool AnyAllowed(List<UpgradeDefinition> cards, OfferFilter filter)
+        {
+            for (int i = 0; i < cards.Count; i++)
+            {
+                if (filter.Allows(cards[i])) return true;
+            }
+            return false;
         }
 
         private static bool IsAllWeapons(List<UpgradeDefinition> offer)
@@ -411,7 +581,7 @@ namespace RogueTPS.Game
             if (offer == null || offer.Count == 0) return false;
             for (int i = 0; i < offer.Count; i++)
             {
-                if (!offer[i].IsWeapon) return false;
+                if (!offer[i].IsWeaponCard) return false;
             }
             return true;
         }
@@ -466,12 +636,16 @@ namespace RogueTPS.Game
         {
             switch (upgrade.Effect)
             {
-                // 武器数值类（伤害 / 射速 / 暴击率 / 多重射击 / 击杀回血）：统一走数值模型，按 Scope 路由。
+                // 武器数值类（伤害 / 射速 / 暴击率 / 暴击伤害 / 多重射击 / 每层弹丸 / 击杀回血 / 击退 / 溅射）：统一走数值模型。
                 case UpgradeEffect.Damage:
                 case UpgradeEffect.FireRate:
                 case UpgradeEffect.CritChance:
+                case UpgradeEffect.CritDamage:
                 case UpgradeEffect.Multishot:
+                case UpgradeEffect.PelletPerMultishot:
                 case UpgradeEffect.LifeOnKill:
+                case UpgradeEffect.Knockback:
+                case UpgradeEffect.Splash:
                     ApplyWeaponStatUpgrade(upgrade);
                     break;
                 case UpgradeEffect.MaxHealth:
@@ -483,18 +657,71 @@ namespace RogueTPS.Game
                 case UpgradeEffect.Weapon:
                     ApplyWeapon(upgrade.Weapon);
                     break;
+                case UpgradeEffect.WeaponUpgrade:
+                    if (upgrade.UpgradeTargetWeaponName == CurrentWeaponName)
+                    {
+                        SetWeaponLevel(CurrentWeaponName, GetWeaponLevel(CurrentWeaponName) + 1);
+                    }
+                    break;
                 case UpgradeEffect.LowHealthDamage:
                     if (_conditionalBuffs != null) _conditionalBuffs.AddLowHealthDamage(upgrade.Value);
                     break;
                 case UpgradeEffect.KillFrenzy:
                     if (_conditionalBuffs != null) _conditionalBuffs.AddKillFrenzy(upgrade.Value);
                     break;
+                case UpgradeEffect.HuntInstinct:
+                    if (_conditionalBuffs != null) _conditionalBuffs.AddHuntInstinct(upgrade.Value);
+                    break;
+                case UpgradeEffect.KillShockwave:
+                    if (_conditionalBuffs != null) _conditionalBuffs.AddShockwave(upgrade.Value);
+                    break;
+                case UpgradeEffect.LifeSteal:
+                    if (_conditionalBuffs != null) _conditionalBuffs.AddLifeSteal(upgrade.Value);
+                    break;
+                case UpgradeEffect.Suppression:
+                    if (_conditionalBuffs != null) _conditionalBuffs.AddSuppression(upgrade.Value);
+                    break;
+                case UpgradeEffect.Shield:
+                    if (PlayerHealth != null) PlayerHealth.AddShield(upgrade.Value);
+                    break;
+                case UpgradeEffect.Thorns:
+                    if (PlayerHealth != null) PlayerHealth.AddThorns(upgrade.Value);
+                    break;
+                case UpgradeEffect.Armor:
+                    if (PlayerHealth != null) PlayerHealth.AddArmor(upgrade.Value);
+                    break;
+            }
+
+            if (upgrade.HasSecondary) ApplySecondaryEffect(upgrade.SecondaryEffect, upgrade.SecondaryValue);
+        }
+
+        /// <summary>
+        /// 组合卡的第二条效果。次效果与主效果同为 Splash / Shield 时含义固定：
+        /// Splash 次效果 = 溅射半径加成（米），Shield 次效果 = 护盾回复延迟减少（秒）；
+        /// 其余（多重射击、暴击伤害、击杀回血等）按普通武器数值效果走通用层。
+        /// </summary>
+        private void ApplySecondaryEffect(UpgradeEffect effect, float value)
+        {
+            switch (effect)
+            {
+                case UpgradeEffect.Splash:
+                    if (PlayerWeapon != null) PlayerWeapon.AddGeneralModifier(new WeaponModifiers { SplashRadiusAdd = value });
+                    break;
+                case UpgradeEffect.Shield:
+                    if (PlayerHealth != null) PlayerHealth.AddShieldRegenDelay(-value);
+                    break;
+                default:
+                    if (PlayerWeapon != null && WeaponModifiers.TryFromEffect(effect, value, out WeaponModifiers modifier))
+                    {
+                        PlayerWeapon.AddGeneralModifier(modifier);
+                    }
+                    break;
             }
         }
 
         /// <summary>
         /// 武器数值类增益：翻译成 WeaponModifiers，按 Scope 路由——通用进通用层，专有进它绑定类别的专有槽。
-        /// 同名修正加法累加、通用层与专有层相乘，都由 PlayerWeapon 里的数值模型负责。
+        /// 同名修正加法累加、通用层与专有层与等级层相乘，都由 PlayerWeapon 里的数值模型负责。
         /// </summary>
         private void ApplyWeaponStatUpgrade(UpgradeDefinition upgrade)
         {
@@ -505,11 +732,50 @@ namespace RogueTPS.Game
             else PlayerWeapon.AddGeneralModifier(modifier);
         }
 
+        /// <summary>设定某把枪的改装等级；它是当前武器时同步换掉等级修正层（天赋 / 改装卡 / 换图恢复共用）。</summary>
+        private void SetWeaponLevel(string weaponName, int level)
+        {
+            if (string.IsNullOrEmpty(weaponName)) return;
+
+            int clamped = Mathf.Clamp(level, 1, MaxWeaponLevel);
+            _weaponLevels[weaponName] = clamped;
+
+            if (weaponName == CurrentWeaponName && PlayerWeapon != null)
+            {
+                PlayerWeapon.SetLevelModifier(BuildLevelModifier(clamped));
+                BuffsChanged?.Invoke();
+            }
+        }
+
+        /// <summary>每升 1 级（Mk）叠一层等级修正：伤害 +12%、射速 +6%，Mk.I 为 0。</summary>
+        private static WeaponModifiers BuildLevelModifier(int level)
+        {
+            int upgrades = Mathf.Max(0, Mathf.Clamp(level, 1, MaxWeaponLevel) - 1);
+            return new WeaponModifiers
+            {
+                DamageAdd = WeaponLevelDamageBonus * upgrades,
+                FireRateAdd = WeaponLevelFireRateBonus * upgrades,
+            };
+        }
+
+        private static string RomanLevel(int level)
+        {
+            switch (level)
+            {
+                case 2: return "II";
+                case 3: return "III";
+                case 4: return "IV";
+                case 5: return "V";
+                default: return "I";
+            }
+        }
+
         /// <summary>
         /// 武器卡：按数值表整项改写枪的伤害 / 射速 / 射程 / 散布 / 击退，并切到同名模型。
         /// 通用修正保留；专有修正按武器类别切槽（换到别的类别休眠、换回恢复）；暴击率、多重射击、击杀回血是玩家固有基线，换枪不动。
+        /// 换枪后换成新枪自己的改装等级修正层。
         /// </summary>
-        private void ApplyWeapon(WeaponDefinition weapon)
+        public void ApplyWeapon(WeaponDefinition weapon)
         {
             if (weapon == null) return;
             if (_visual != null && !_visual.HasWeapon(weapon.Name))
@@ -520,7 +786,11 @@ namespace RogueTPS.Game
 
             // R3：先改导演上的武器名，再触发换枪——WeaponSwapped 的订阅者读到的已经是新枪。
             CurrentWeaponName = weapon.Name;
-            if (PlayerWeapon != null) PlayerWeapon.ApplyBase(weapon);
+            if (PlayerWeapon != null)
+            {
+                PlayerWeapon.ApplyBase(weapon);
+                PlayerWeapon.SetLevelModifier(BuildLevelModifier(GetWeaponLevel(weapon.Name)));
+            }
 
             if (_visual != null) _visual.ShowOnlyWeapon(weapon.Name);
         }
@@ -549,7 +819,9 @@ namespace RogueTPS.Game
                 // 开局按当前武器的数值表对齐（预制体上的值和 AK 行一致，这里数值零变化）；初始化不触发 WeaponSwapped。
                 WeaponDefinition startWeapon = WeaponCatalog.Find(CurrentWeaponName);
                 if (startWeapon != null) PlayerWeapon.ApplyBase(startWeapon, notifySwap: false);
+                PlayerWeapon.SetLevelModifier(BuildLevelModifier(GetWeaponLevel(CurrentWeaponName)));
                 PlayerWeapon.BindConditional(_conditionalBuffs);
+                PlayerWeapon.PerTargetDamageMultiplier = ResolvePerTargetDamageMultiplier;
                 PlayerWeapon.WeaponSwapped += OnWeaponSwapped;
             }
 
@@ -566,6 +838,12 @@ namespace RogueTPS.Game
             }
         }
 
+        /// <summary>压制：同一目标连续命中逐次增伤（换目标重置），由 PlayerWeapon.PerTargetDamageMultiplier 调用。</summary>
+        private float ResolvePerTargetDamageMultiplier(EnemyHealth target)
+        {
+            return _conditionalBuffs != null ? _conditionalBuffs.GetSuppressionMultiplier(target) : 1f;
+        }
+
         /// <summary>玩家受伤时震屏一次；幅度在 TpsCameraRig 里 0.3 秒内衰减到 0。</summary>
         private void OnPlayerDamaged(float amount)
         {
@@ -577,6 +855,7 @@ namespace RogueTPS.Game
             CurrentPhase = Phase.Dead;
             GameInput.GameplayEnabled = false;
             SetCursorLocked(false);
+            RogueTPS.Talents.TalentTree.AwardRun(MapIndex + 1, Wave);
             if (hud != null) hud.ShowGameOver(MapIndex, MapTitle, Wave);
         }
 
@@ -587,6 +866,8 @@ namespace RogueTPS.Game
 
             state.MapIndex = MapIndex;
             state.WeaponName = CurrentWeaponName;
+            state.WeaponLevels = new Dictionary<string, int>(_weaponLevels);
+            state.TalentsApplied = _talentsApplied;
 
             if (PlayerWeapon != null) PlayerWeapon.ExportModifiers(out state.General, out state.Exclusive);
 
@@ -597,6 +878,12 @@ namespace RogueTPS.Game
             {
                 state.MaxHealth = PlayerHealth.MaxHealth;
                 state.Health = PlayerHealth.Health;
+                state.MaxShield = PlayerHealth.MaxShield;
+                state.Shield = PlayerHealth.Shield;
+                state.ShieldRegenPerSecond = PlayerHealth.ShieldRegenPerSecond;
+                state.ShieldRegenDelay = PlayerHealth.ShieldRegenDelay;
+                state.Armor = PlayerHealth.Armor;
+                state.ThornsDamage = PlayerHealth.ThornsDamage;
             }
             if (PlayerController != null) state.MoveSpeed = PlayerController.MoveSpeed;
 
@@ -606,16 +893,28 @@ namespace RogueTPS.Game
             {
                 state.LowHealthDamageBonus = _conditionalBuffs.LowHealthDamageBonus;
                 state.KillFrenzyBonus = _conditionalBuffs.KillFrenzyBonus;
+                _conditionalBuffs.ExportState(out float[] conditionalState);
+                state.ConditionalState = conditionalState;
             }
         }
 
         /// <summary>
-        /// 按 RunState 恢复本局状态（场景重载后调用）。顺序：武器修正 → 武器 → 血量 → 移速 → 重掷 → 条件加成。
+        /// 按 RunState 恢复本局状态（场景重载后调用）。顺序：武器修正 → 改装等级/武器 → 血量与防御 → 移速 → 重掷 → 条件加成。
         /// 进图时按地图的 healOnEnter 回复生命上限的一部分（向下取整，最少 10，封顶上限）。
+        /// 状态对象没有任何本局数据（例如营地刚创建的空壳 RunState）时只同步天赋标记，不覆盖玩家初始值。
         /// </summary>
         public void RestoreFrom(RunState state)
         {
             if (state == null) return;
+
+            bool blankState = state.MaxHealth <= 0f
+                && string.IsNullOrEmpty(state.WeaponName)
+                && (state.BuffOrder == null || state.BuffOrder.Count == 0);
+            if (blankState)
+            {
+                _talentsApplied = state.TalentsApplied;
+                return;
+            }
 
             _buffOrder.Clear();
             _stacks.Clear();
@@ -625,15 +924,28 @@ namespace RogueTPS.Game
                 foreach (var pair in state.Stacks) _stacks[pair.Key] = pair.Value;
             }
 
+            _weaponLevels.Clear();
+            if (state.WeaponLevels != null)
+            {
+                foreach (var pair in state.WeaponLevels) _weaponLevels[pair.Key] = Mathf.Clamp(pair.Value, 1, MaxWeaponLevel);
+            }
+            _talentsApplied = state.TalentsApplied;
+
             if (PlayerWeapon != null) PlayerWeapon.ImportModifiers(state.General, state.Exclusive);
 
             WeaponDefinition weapon = WeaponCatalog.Find(state.WeaponName);
             if (weapon != null) ApplyWeapon(weapon);
-            else if (!string.IsNullOrEmpty(state.WeaponName)) CurrentWeaponName = state.WeaponName;
+            else if (!string.IsNullOrEmpty(state.WeaponName))
+            {
+                CurrentWeaponName = state.WeaponName;
+                if (PlayerWeapon != null) PlayerWeapon.SetLevelModifier(BuildLevelModifier(GetWeaponLevel(CurrentWeaponName)));
+            }
 
             if (PlayerHealth != null)
             {
                 PlayerHealth.Restore(state.MaxHealth, state.Health);
+                PlayerHealth.RestoreDefense(state.MaxShield, state.Shield, state.ShieldRegenPerSecond,
+                    state.ShieldRegenDelay, state.Armor, state.ThornsDamage);
 
                 float fraction = CurrentMap != null ? CurrentMap.healOnEnter : 0f;
                 if (fraction > 0f)
@@ -648,7 +960,14 @@ namespace RogueTPS.Game
 
             if (_conditionalBuffs != null)
             {
-                _conditionalBuffs.SetBonuses(state.LowHealthDamageBonus, state.KillFrenzyBonus);
+                if (state.ConditionalState != null && state.ConditionalState.Length >= ConditionalBuffs.StateLength)
+                {
+                    _conditionalBuffs.ImportState(state.ConditionalState);
+                }
+                else
+                {
+                    _conditionalBuffs.SetBonuses(state.LowHealthDamageBonus, state.KillFrenzyBonus);
+                }
                 _conditionalBuffs.ResetTransient();
             }
 
@@ -741,6 +1060,13 @@ namespace RogueTPS.Game
             Time.timeScale = 1f;
             GameInput.GameplayEnabled = true;
             RunState.Reset();
+
+            // 冲刺 4：默认死亡后返回营地（场景存在时）；否则照旧重载当前地图。
+            if (returnToHubOnDeath && Application.CanStreamedLevelBeLoaded(hubSceneName))
+            {
+                SceneManager.LoadScene(hubSceneName);
+                return;
+            }
             SceneManager.LoadScene(gameObject.scene.name);
         }
 

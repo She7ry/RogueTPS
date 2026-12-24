@@ -12,7 +12,7 @@ namespace RogueTPS.Player
 {
     /// <summary>
     /// 即时命中射击：准星固定在屏幕中心，瞄准点是屏幕中心那条射线打到的地方，子弹从枪口飞向瞄准点。
-    /// 数值走 WeaponStatModel 的四层模型：基础值 × (1 + 通用) × (1 + 专有[当前类别]) × 条件倍率。
+    /// 数值走 WeaponStatModel 的四层模型：基础值 × (1 + 通用) × (1 + 专有[当前类别]) × (1 + 等级) × 条件倍率。
     /// </summary>
     public sealed class PlayerWeapon : MonoBehaviour
     {
@@ -57,8 +57,12 @@ namespace RogueTPS.Player
         private float _fireRange;
         private float _fireSpread;
         private float _fireCritChance;
+        private float _fireCritMultiplier;
         private float _fireDamage;
         private float _fireKnockback;
+        private bool _fireHasSplash;
+        private float _fireSplashRadius;
+        private float _fireSplashRatio;
 
         /// <summary>当前瞄准点（屏幕中心射线打到的地方）。角色朝向也用它。</summary>
         public Vector3 AimPoint => _aimPoint;
@@ -89,20 +93,26 @@ namespace RogueTPS.Player
         /// <summary>实际射击间隔用的射速 = 模型射速 × 条件倍率。</summary>
         public float EffectiveFireRate => Mathf.Max(0.1f, Stats.FireRate * ConditionalFireRateMultiplier);
 
-        /// <summary>实际暴击率。</summary>
-        public float EffectiveCritChance => Stats.CritChance;
+        /// <summary>实际暴击率 = 模型暴击率 + 猎杀本能的层数加成。</summary>
+        public float EffectiveCritChance => Mathf.Clamp01(Stats.CritChance + ConditionalHuntCritBonus);
+
+        /// <summary>实际暴击倍率（基础 2 倍 × 暴击伤害加成）。</summary>
+        public float EffectiveCritMultiplier => Stats.CritDamageMultiplier;
 
         /// <summary>实际每次开火的多重射击层数口径（固有 1 + 层数）。</summary>
         public int EffectiveMultishot => Stats.Multishot;
 
-        /// <summary>实际每次开火的弹丸数 = 基础弹丸 + 层数 × 每层弹丸数，按 PelletCap 封顶（0 = 不设上限），最小 1。</summary>
+        /// <summary>
+        /// 实际每次开火的弹丸数 = 基础弹丸 + 层数 × 每层弹丸数（含弹幕风暴加成），
+        /// 按 PelletCap 封顶（0 = 不设上限），最小 1。
+        /// </summary>
         public int EffectivePelletCount
         {
             get
             {
                 WeaponDefinition b = Stats.Base;
                 if (b == null) return 1;
-                int count = b.PelletCount + Stats.MultishotStacks * b.MultishotPelletsPerStack;
+                int count = b.PelletCount + Stats.MultishotStacks * Stats.PelletPerMultishot;
                 if (b.PelletCap > 0) count = Mathf.Min(count, b.PelletCap);
                 return Mathf.Max(1, count);
             }
@@ -153,6 +163,12 @@ namespace RogueTPS.Player
         public void AddExclusiveModifier(WeaponType type, WeaponModifiers modifier)
         {
             Stats.AddExclusive(type, modifier);
+        }
+
+        /// <summary>设定当前武器的等级修正层（改装等级，换枪时由 GameDirector 换成新枪的等级修正）。</summary>
+        public void SetLevelModifier(WeaponModifiers modifier)
+        {
+            Stats.SetLevelModifier(modifier);
         }
 
         public bool HasExclusiveModifier(WeaponType type)
@@ -232,8 +248,12 @@ namespace RogueTPS.Player
             _fireRange = EffectiveRange;
             _fireSpread = EffectiveSpreadDegrees;
             _fireCritChance = EffectiveCritChance;
+            _fireCritMultiplier = EffectiveCritMultiplier;
             _fireDamage = EffectiveDamage;
             _fireKnockback = EffectiveKnockbackImpulse;
+            _fireHasSplash = Stats.HasSplash;
+            _fireSplashRadius = Stats.SplashRadius;
+            _fireSplashRatio = Stats.SplashRatio;
 
             Vector3 muzzle = transform.TransformPoint(muzzleOffset);
             Vector3 baseDir = _aimPoint - muzzle;
@@ -296,10 +316,10 @@ namespace RogueTPS.Player
                     RaycastHit hit = _hits[i];
 
                     // 溅射中心：每个命中都记一条（打墙也记）；金额 = 该弹丸衰减后、暴击前的伤害 × 溅射比例。
-                    if (_fireWeapon != null && _fireWeapon.HasSplash)
+                    if (_fireHasSplash)
                     {
                         _splashCenters.Add(hit.point);
-                        _splashAmounts.Add(_fireDamage * FalloffRatio(hit.distance) * _fireWeapon.SplashRatio);
+                        _splashAmounts.Add(_fireDamage * FalloffRatio(hit.distance) * _fireSplashRatio);
                     }
 
                     // 命中路由只认接口：敌人、爆炸桶都走这一条；墙和地面没有 IDamageable，阻断这条射线。
@@ -322,14 +342,14 @@ namespace RogueTPS.Player
                     float retention = Mathf.Pow(PierceDamageRetention, hitCount - 1);
                     float dealt = _fireDamage * FalloffRatio(hit.distance) * perTarget * retention;
                     bool crit = isEnemy && Random.value < _fireCritChance;
-                    if (crit) dealt *= critMultiplier;
+                    if (crit) dealt *= _fireCritMultiplier;
 
                     target.TakeDamage(dealt, hit.point);
                     AccumulateDirect(target, dealt, crit, hit.point, dir);
                     ImpactFlash.Spawn(hit.point - dir * 0.05f, 0.12f);
 
-                    // 击杀处理留在击杀发生的那一刻：回血和 EnemyKilled。
-                    if (isEnemy && target.IsDead) HandleKill();
+                    // 击杀处理留在击杀发生的那一刻：回血 / 冲击波和 EnemyKilled。
+                    if (isEnemy && target.IsDead) HandleKill((EnemyHealth)target);
 
                     if (hitCount >= maxTargets) break;
                 }
@@ -359,14 +379,14 @@ namespace RogueTPS.Player
         /// <summary>溅射结算：所有弹丸处理完后，每个目标最多结算 1 次（重叠取最高）；直击目标不吃溅射。</summary>
         private void ApplySplash()
         {
-            if (_fireWeapon == null || !_fireWeapon.HasSplash || _splashCenters.Count == 0) return;
+            if (!_fireHasSplash || _splashCenters.Count == 0) return;
 
             LayerMask mask = SplashMask();
             var found = new HashSet<IDamageable>();
             for (int i = 0; i < _splashCenters.Count; i++)
             {
                 found.Clear();
-                AreaDamage.Collect(_splashCenters[i], _fireWeapon.SplashRadius, mask, found);
+                AreaDamage.Collect(_splashCenters[i], _fireSplashRadius, mask, found);
 
                 float amount = _splashAmounts[i];
                 foreach (IDamageable target in found)
@@ -388,7 +408,7 @@ namespace RogueTPS.Player
                 if (target is EnemyHealth enemy)
                 {
                     DamageText.Spawn(point + Vector3.up * 0.35f, pair.Value, false);
-                    if (enemy.IsDead) HandleKill();
+                    if (enemy.IsDead) HandleKill(enemy);
                 }
             }
 
@@ -464,14 +484,21 @@ namespace RogueTPS.Player
                     float perTarget = isEnemy ? ResolvePerTargetMultiplier((EnemyHealth)target) : 1f;
                     float dealt = _fireDamage * perTarget; // 近战没有距离衰减，也没有穿透衰减
                     bool crit = isEnemy && Random.value < _fireCritChance;
-                    if (crit) dealt *= critMultiplier;
+                    if (crit) dealt *= _fireCritMultiplier;
 
                     Vector3 point = RootOf(target, origin);
                     target.TakeDamage(dealt, point);
                     AccumulateDirect(target, dealt, crit, point, _meleeCandidates[i].Dir);
                     ImpactFlash.Spawn(point + Vector3.up, 0.12f);
 
-                    if (isEnemy && target.IsDead) HandleKill();
+                    // 近战命中同样可以触发附加溅射（高爆弹头）。
+                    if (_fireHasSplash)
+                    {
+                        _splashCenters.Add(point);
+                        _splashAmounts.Add(_fireDamage * _fireSplashRatio);
+                    }
+
+                    if (isEnemy && target.IsDead) HandleKill((EnemyHealth)target);
                     hits++;
                 }
             }
@@ -505,13 +532,15 @@ namespace RogueTPS.Player
             _direct[target] = new DirectAccumulator { Damage = damage, Crit = crit, Point = point, Dir = dir };
         }
 
-        /// <summary>开火结束：对每个被直击的目标各触发一次 ShotHit、一次飘字、一次击退（D3）。</summary>
+        /// <summary>开火结束：对每个被直击的目标各触发一次 ShotHit、一次飘字、一次击退（D3）；嗜血按直击合计回血。</summary>
         private void FlushDirectEvents()
         {
+            float totalDirectDamage = 0f;
             foreach (var pair in _direct)
             {
                 IDamageable target = pair.Key;
                 DirectAccumulator acc = pair.Value;
+                totalDirectDamage += acc.Damage;
                 ShotHit?.Invoke(target, acc.Damage, acc.Crit);
 
                 if (target is EnemyHealth enemy)
@@ -522,12 +551,30 @@ namespace RogueTPS.Player
                 }
             }
             _direct.Clear();
+
+            float lifeSteal = ConditionalLifeStealRatio;
+            if (lifeSteal > 0f && totalDirectDamage > 0f && _health != null)
+            {
+                _health.Heal(totalDirectDamage * lifeSteal);
+            }
         }
 
-        /// <summary>武器击杀敌人：回血 + 触发 EnemyKilled（直击与溅射共用）。</summary>
-        private void HandleKill()
+        /// <summary>武器击杀敌人：击杀回血 + 冲击波 + 触发 EnemyKilled（直击与溅射共用）。</summary>
+        private void HandleKill(EnemyHealth victim)
         {
             if (EffectiveLifeOnKill > 0f && _health != null) _health.Heal(EffectiveLifeOnKill);
+
+            // 冲击波：以死者为中心 4 m 内的其他敌人吃一部分武器伤害（用本次开火的伤害快照）。
+            if (victim != null && _conditional != null && _conditional.ShockwaveBonus > 0f)
+            {
+                float waveDamage = _fireDamage * _conditional.ShockwaveBonus;
+                if (waveDamage > 0f)
+                {
+                    AreaDamage.Apply(victim.transform.position, ConditionalBuffs.ShockwaveRadius, waveDamage,
+                        DamageTarget.Enemies, victim);
+                }
+            }
+
             EnemyKilled?.Invoke();
         }
 
@@ -588,6 +635,12 @@ namespace RogueTPS.Player
         /// <summary>条件倍率在读取时从 ConditionalBuffs 拉取（没绑定时按 1）。</summary>
         private float ConditionalFireRateMultiplier => _conditional != null ? _conditional.FireRateMultiplier : 1f;
 
+        /// <summary>猎杀本能的暴击率加成（没绑定或没选过时按 0）。</summary>
+        private float ConditionalHuntCritBonus => _conditional != null ? _conditional.HuntCritBonus : 0f;
+
+        /// <summary>嗜血的吸血比例（没绑定或没选过时按 0）。</summary>
+        private float ConditionalLifeStealRatio => _conditional != null ? _conditional.LifeStealRatio : 0f;
+
         /// <summary>数值模型；Awake 之前被读到时按预制体字段现搭一份，保证任何时候都不会空引用。</summary>
         private WeaponStatModel Stats
         {
@@ -603,6 +656,7 @@ namespace RogueTPS.Player
         {
             _stats = new WeaponStatModel();
             _stats.SetIntrinsic(critChance, multishot, lifeOnKill);
+            _stats.SetIntrinsicCritMultiplier(critMultiplier);
             _stats.ApplyBase(new WeaponDefinition(FallbackWeaponName, FallbackWeaponTitle, damage, fireRate, range,
                 spreadDegrees, knockbackImpulse, UpgradeRarity.Common));
         }
