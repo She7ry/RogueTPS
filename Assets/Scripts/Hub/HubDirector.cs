@@ -14,8 +14,9 @@ namespace RogueTPS.Hub
 {
     /// <summary>
     /// 初始地图「营地」：Awake 调 HubBuilder 搭林间空地、在营火南 6 m 生成玩家并绑定相机与瞄准相机，
-    /// Update 处理 E 进门（切到 Arena，从地图 1 新开一局）和 Tab 开关天赋面板。
-    /// 面板打开时关玩法输入并放开鼠标；关闭时恢复。左下角自建小 Canvas 显示两行提示，靠近门 / 祭坛时对应行高亮。
+    /// Update 处理 E 进门（切到 Arena，从地图 1 新开一局）、Tab 开关天赋面板，以及与竞技场一致的调试键
+    /// M（直接进第 2 张图）/ N（进下一张图）。面板打开时关玩法输入并放开鼠标；关闭时恢复。
+    /// 左下角自建小 Canvas 显示两行提示，靠近门 / 祭坛时对应行高亮；屏幕中心有与竞技场同款的准星。
     /// </summary>
     public sealed class HubDirector : MonoBehaviour
     {
@@ -23,9 +24,13 @@ namespace RogueTPS.Hub
         private const string TalentHintText = "Tab 打开天赋树";
         /// <summary>新一局开局的默认重掷次数（与 GameDirector 的 rerollsPerRun 默认值一致）。</summary>
         private const int DefaultRerolls = 3;
+        /// <summary>调试键 M 直接进入的地图下标（与 GameDirector 的 DebugJumpMapIndex 一致）。</summary>
+        private const int DebugJumpMapIndex = 1;
 
         private static readonly Color HintColor = new Color(0.86f, 0.90f, 0.94f, 0.82f);
         private static readonly Color HintHighlightColor = new Color(1f, 0.694f, 0.231f, 1f); // 琥珀 #FFB13B
+        /// <summary>准星颜色，与 HudController 的界面文字同色。</summary>
+        private static readonly Color CrosshairColor = new Color(0.96f, 0.97f, 0.98f);
 
         [SerializeField] private GameObject playerPrefab;
         [SerializeField] private TpsCameraRig cameraRig;
@@ -44,6 +49,7 @@ namespace RogueTPS.Hub
         private TalentTreePanel _talentPanel;
         private TextMeshProUGUI _gateHintText;
         private TextMeshProUGUI _talentHintText;
+        private RectTransform _crosshair;
         private Light _campfireLight;
         private Light _shrineLight;
         private Transform _shrineCrystal;
@@ -80,6 +86,9 @@ namespace RogueTPS.Hub
             UpdateAmbient();
             UpdateHints();
 
+            // 准星与竞技场一样跟随玩法输入：天赋面板打开时隐藏。
+            if (_crosshair != null) _crosshair.gameObject.SetActive(GameInput.GameplayEnabled);
+
             if (!_entering && _talentPanel != null && GameInput.ReadTalentPanelPressed())
             {
                 _talentPanel.Toggle();
@@ -89,10 +98,16 @@ namespace RogueTPS.Hub
             bool open = _talentPanel != null && _talentPanel.IsOpen;
             if (open != _panelOpen) ApplyPanelState(open);
 
-            if (!open && !_entering && GameInput.ReadInteractPressed() && CanEnterGate())
-            {
-                EnterArena();
-            }
+            // 三个按键每帧都读走（Override 是读后即清）：面板开着或正在进门时按下，不会留到之后才触发。
+            bool jumpToMap2 = GameInput.ReadDebugJumpPressed();
+            bool jumpToNext = GameInput.ReadDebugJumpNextPressed();
+            bool interact = GameInput.ReadInteractPressed();
+            if (open || _entering) return;
+
+            // 调试键与竞技场一致：M 直接进第 2 张图；N 进下一张（营地排在第 1 张图之前，所以就是第 1 张）。
+            if (jumpToMap2) EnterArena(DebugJumpMapIndex);
+            else if (jumpToNext) EnterArena(0);
+            else if (interact && CanEnterGate()) EnterArena(0);
         }
 
         private void SpawnPlayer()
@@ -136,6 +151,42 @@ namespace RogueTPS.Hub
             _talentHintText = CreateHintText(canvasGo.transform, new Vector2(48f, 48f));
             _gateHintText.text = _gate != null ? _gate.Prompt : GateHintFallback;
             _talentHintText.text = TalentHintText;
+            _crosshair = BuildCrosshair(canvasGo.transform);
+        }
+
+        /// <summary>与竞技场同款的中心准星（白点 + 四道短线）：营地里也能开枪，没有准星就没有瞄准参照。</summary>
+        private static RectTransform BuildCrosshair(Transform parent)
+        {
+            var crosshairGo = new GameObject("Crosshair", typeof(RectTransform));
+            crosshairGo.transform.SetParent(parent, false);
+            RectTransform root = crosshairGo.GetComponent<RectTransform>();
+            PlaceCenter(root, Vector2.zero, Vector2.zero);
+            PlaceCenter(CreateCrosshairImage(root, "CrosshairDot").rectTransform, Vector2.zero, new Vector2(6f, 6f));
+            PlaceCenter(CreateCrosshairImage(root, "CrosshairBar").rectTransform, new Vector2(0f, 16f), new Vector2(4f, 14f));
+            PlaceCenter(CreateCrosshairImage(root, "CrosshairBar").rectTransform, new Vector2(0f, -16f), new Vector2(4f, 14f));
+            PlaceCenter(CreateCrosshairImage(root, "CrosshairBar").rectTransform, new Vector2(16f, 0f), new Vector2(14f, 4f));
+            PlaceCenter(CreateCrosshairImage(root, "CrosshairBar").rectTransform, new Vector2(-16f, 0f), new Vector2(14f, 4f));
+            return root;
+        }
+
+        private static Image CreateCrosshairImage(Transform parent, string name)
+        {
+            var go = new GameObject(name, typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
+            go.transform.SetParent(parent, false);
+            Image image = go.GetComponent<Image>();
+            image.color = CrosshairColor;
+            image.raycastTarget = false;
+            return image;
+        }
+
+        private static void PlaceCenter(RectTransform rect, Vector2 anchoredPosition, Vector2 sizeDelta)
+        {
+            rect.anchorMin = new Vector2(0.5f, 0.5f);
+            rect.anchorMax = new Vector2(0.5f, 0.5f);
+            rect.pivot = new Vector2(0.5f, 0.5f);
+            rect.anchoredPosition = anchoredPosition;
+            rect.sizeDelta = sizeDelta;
+            rect.localScale = Vector2.one;
         }
 
         private static TextMeshProUGUI CreateHintText(Transform parent, Vector2 anchoredPosition)
@@ -236,7 +287,11 @@ namespace RogueTPS.Hub
             return HorizontalDistance(_playerController.transform.position, _gate.WorldPosition) <= HubGate.TriggerRadius;
         }
 
-        private void EnterArena()
+        /// <summary>
+        /// 进入竞技场并新开一局。mapIndex 默认 0（第 1 张图，营门正常进入）；
+        /// 调试键 M / N 传入目标地图下标，省掉先进第 1 张图再跳的步骤。
+        /// </summary>
+        private void EnterArena(int mapIndex = 0)
         {
             if (_entering) return;
             _entering = true;
@@ -249,13 +304,13 @@ namespace RogueTPS.Hub
 
             if (_gate != null) _gate.PlayEnter();
 
-            // 从营地出发就是新一局：清掉旧存档，建一份按初始值填好的 RunState（MapIndex = 0）。
+            // 从营地出发就是新一局：清掉旧存档，建一份按初始值填好的 RunState（MapIndex 由调用方决定）。
             // 血量 / 重掷次数必须填非零值，否则 Arena 里的 GameDirector.RestoreFrom 会恢复出 0 血；
             // 武器名留空表示没有存档武器，开局枪由 GameDirector 的默认值和天赋（军械库）决定。
             // 天赋在 RestoreFrom 之后叠加（见 GameDirector.Awake），这里不要预填天赋数值。
             RunState.Reset();
             RunState run = RunState.Create();
-            run.MapIndex = 0;
+            run.MapIndex = Mathf.Max(0, mapIndex);
             run.MaxHealth = _playerHealth != null ? _playerHealth.MaxHealth : 100f;
             run.Health = run.MaxHealth;
             run.Rerolls = DefaultRerolls;
