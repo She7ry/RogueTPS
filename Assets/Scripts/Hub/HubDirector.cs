@@ -14,18 +14,17 @@ namespace RogueTPS.Hub
 {
     /// <summary>
     /// 初始地图「营地」：Awake 调 HubBuilder 搭林间空地、在营火南 6 m 生成玩家并绑定相机与瞄准相机，
-    /// Update 处理 E 进门（切到 Arena，从地图 1 新开一局）、Tab 开关天赋面板，以及与竞技场一致的调试键
-    /// M（直接进第 2 张图）/ N（进下一张图）。面板打开时关玩法输入并放开鼠标；关闭时恢复。
-    /// 左下角自建小 Canvas 显示两行提示，靠近门 / 祭坛时对应行高亮；屏幕中心有与竞技场同款的准星。
+    /// Update 处理 E 进门（切到 Arena，从地图 1 新开一局）、Tab 开关天赋面板、M 开关「选择地图」面板
+    /// （选定哪张就以哪张新开一局），以及调试键 N（进下一张图）。面板打开时关玩法输入并放开鼠标；关闭时恢复。
+    /// 左下角自建小 Canvas 显示三行提示，靠近门 / 祭坛时对应行高亮；屏幕中心有与竞技场同款的准星。
     /// </summary>
     public sealed class HubDirector : MonoBehaviour
     {
         private const string GateHintFallback = "按 E 进入幽影林苑";
         private const string TalentHintText = "Tab 打开天赋树";
+        private const string MapHintText = "M 选择地图";
         /// <summary>新一局开局的默认重掷次数（与 GameDirector 的 rerollsPerRun 默认值一致）。</summary>
         private const int DefaultRerolls = 3;
-        /// <summary>调试键 M 直接进入的地图下标（与 GameDirector 的 DebugJumpMapIndex 一致）。</summary>
-        private const int DebugJumpMapIndex = 1;
 
         private static readonly Color HintColor = new Color(0.86f, 0.90f, 0.94f, 0.82f);
         private static readonly Color HintHighlightColor = new Color(1f, 0.694f, 0.231f, 1f); // 琥珀 #FFB13B
@@ -42,13 +41,18 @@ namespace RogueTPS.Hub
         [Tooltip("天赋面板挂载的 Canvas 根节点；留空时自己建一个 1920×1080 的 Canvas。")]
         [SerializeField] private Transform talentPanelParent;
         [SerializeField] private string arenaSceneName = "Arena";
+        [Tooltip("「选择地图」面板里列出的地图，顺序要和竞技场 Game 物体上 GameDirector.maps 的一致；空项 = 第 1 张默认地图（冰封科研站）。")]
+        [SerializeField] private MapDefinition[] selectableMaps;
 
         private PlayerHealth _playerHealth;
         private PlayerController _playerController;
         private HubGate _gate;
         private TalentTreePanel _talentPanel;
+        private HubMapPanel _mapPanel;
+        private Transform _overlayRoot;
         private TextMeshProUGUI _gateHintText;
         private TextMeshProUGUI _talentHintText;
+        private TextMeshProUGUI _mapHintText;
         private RectTransform _crosshair;
         private Light _campfireLight;
         private Light _shrineLight;
@@ -78,6 +82,7 @@ namespace RogueTPS.Hub
             SpawnPlayer();
             BuildHints();
             BuildTalentPanel();
+            BuildMapPanel();
             ApplyPanelState(false);
         }
 
@@ -86,27 +91,41 @@ namespace RogueTPS.Hub
             UpdateAmbient();
             UpdateHints();
 
-            // 准星与竞技场一样跟随玩法输入：天赋面板打开时隐藏。
+            // 准星与竞技场一样跟随玩法输入：面板打开时隐藏。
             if (_crosshair != null) _crosshair.gameObject.SetActive(GameInput.GameplayEnabled);
 
-            if (!_entering && _talentPanel != null && GameInput.ReadTalentPanelPressed())
+            // 四个按键每帧都读走（Override 是读后即清）：面板开着或正在进门时按下，不会留到之后才触发。
+            bool toggleMapPanel = GameInput.ReadDebugJumpPressed();
+            bool toggleTalentPanel = GameInput.ReadTalentPanelPressed();
+            bool jumpToNextMap = GameInput.ReadDebugJumpNextPressed();
+            bool interact = GameInput.ReadInteractPressed();
+
+            if (!_entering)
             {
-                _talentPanel.Toggle();
+                bool mapOpen = _mapPanel != null && _mapPanel.IsOpen;
+                bool talentOpen = _talentPanel != null && _talentPanel.IsOpen;
+
+                // M 开关「选择地图」，Tab 开关天赋树；两个面板互斥，打开一个就先关掉另一个。
+                if (toggleMapPanel && _mapPanel != null)
+                {
+                    if (talentOpen) _talentPanel.Close();
+                    _mapPanel.Toggle();
+                }
+                else if (toggleTalentPanel && _talentPanel != null)
+                {
+                    if (mapOpen) _mapPanel.Close();
+                    _talentPanel.Toggle();
+                }
             }
 
-            // 面板自己也有关闭按钮，所以每帧对齐状态而不是只在按 Tab 时切换。
-            bool open = _talentPanel != null && _talentPanel.IsOpen;
+            // 面板自己也有关闭按钮，所以每帧对齐状态而不是只在按键时切换。
+            bool open = (_mapPanel != null && _mapPanel.IsOpen) || (_talentPanel != null && _talentPanel.IsOpen);
             if (open != _panelOpen) ApplyPanelState(open);
 
-            // 三个按键每帧都读走（Override 是读后即清）：面板开着或正在进门时按下，不会留到之后才触发。
-            bool jumpToMap2 = GameInput.ReadDebugJumpPressed();
-            bool jumpToNext = GameInput.ReadDebugJumpNextPressed();
-            bool interact = GameInput.ReadInteractPressed();
             if (open || _entering) return;
 
-            // 调试键与竞技场一致：M 直接进第 2 张图；N 进下一张（营地排在第 1 张图之前，所以就是第 1 张）。
-            if (jumpToMap2) EnterArena(DebugJumpMapIndex);
-            else if (jumpToNext) EnterArena(0);
+            // N 进下一张图（营地排在第 1 张图之前，所以就是第 1 张）；E 在营门旁进第 1 张图。
+            if (jumpToNextMap) EnterArena(0);
             else if (interact && CanEnterGate()) EnterArena(0);
         }
 
@@ -149,8 +168,10 @@ namespace RogueTPS.Hub
 
             _gateHintText = CreateHintText(canvasGo.transform, new Vector2(48f, 92f));
             _talentHintText = CreateHintText(canvasGo.transform, new Vector2(48f, 48f));
+            _mapHintText = CreateHintText(canvasGo.transform, new Vector2(48f, 136f));
             _gateHintText.text = _gate != null ? _gate.Prompt : GateHintFallback;
             _talentHintText.text = TalentHintText;
+            _mapHintText.text = MapHintText;
             _crosshair = BuildCrosshair(canvasGo.transform);
         }
 
@@ -248,6 +269,25 @@ namespace RogueTPS.Hub
             panelGo.transform.SetParent(parent, false);
             _talentPanel = panelGo.AddComponent<TalentTreePanel>();
             _talentPanel.Initialize(parent);
+            _overlayRoot = parent;
+        }
+
+        /// <summary>「选择地图」面板与天赋面板共用同一个覆盖层 Canvas（同一层级，不会互相压住）。</summary>
+        private void BuildMapPanel()
+        {
+            Transform parent = _overlayRoot != null ? _overlayRoot : CreateTalentCanvas().transform;
+            if (FindObjectOfType<EventSystem>() == null) EnsureEventSystem();
+
+            var panelGo = new GameObject("HubMapPanel", typeof(RectTransform));
+            panelGo.transform.SetParent(parent, false);
+            _mapPanel = panelGo.AddComponent<HubMapPanel>();
+            _mapPanel.Initialize(parent, selectableMaps, MapDefinition.DefaultTitle);
+            _mapPanel.MapChosen += OnMapChosen;
+        }
+
+        private void OnMapChosen(int mapIndex)
+        {
+            EnterArena(mapIndex);
         }
 
         private static Canvas CreateTalentCanvas()
@@ -288,15 +328,16 @@ namespace RogueTPS.Hub
         }
 
         /// <summary>
-        /// 进入竞技场并新开一局。mapIndex 默认 0（第 1 张图，营门正常进入）；
-        /// 调试键 M / N 传入目标地图下标，省掉先进第 1 张图再跳的步骤。
+        /// 进入竞技场并新开一局。mapIndex 默认 0（第 1 张图：营门正常进入或调试键 N）；
+        /// 「选择地图」面板把玩家选中的地图下标传进来。
         /// </summary>
         private void EnterArena(int mapIndex = 0)
         {
             if (_entering) return;
             _entering = true;
 
-            if (_talentPanel != null && _talentPanel.IsOpen) _talentPanel.Toggle();
+            if (_talentPanel != null && _talentPanel.IsOpen) _talentPanel.Close();
+            if (_mapPanel != null && _mapPanel.IsOpen) _mapPanel.Close();
             _panelOpen = false;
             GameInput.GameplayEnabled = false;
             Cursor.lockState = CursorLockMode.None;

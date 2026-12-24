@@ -93,7 +93,7 @@ namespace RogueTPS.Game
         public int MapIndex { get; private set; }
 
         /// <summary>当前地图名（HUD 用）。</summary>
-        public string MapTitle => CurrentMap != null ? CurrentMap.title : "冰封科研站";
+        public string MapTitle => CurrentMap != null ? CurrentMap.title : MapDefinition.DefaultTitle;
 
         /// <summary>一共几张地图（没配数组时按 1 张算）。</summary>
         public int MapCount => maps != null && maps.Length > 0 ? maps.Length : 1;

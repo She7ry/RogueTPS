@@ -412,7 +412,7 @@ Camera:
   m_Enabled: 1
   serializedVersion: 2
   m_ClearFlags: 1
-  m_BackGroundColor: {r: 0.13, g: 0.11, b: 0.2, a: 1}
+  m_BackGroundColor: {r: 0, g: 0, b: 0, a: 1}
   m_projectionMatrixMode: 1
   m_GateFitMode: 2
   m_FOVAxisMode: 0
@@ -516,6 +516,10 @@ MonoBehaviour:
   talentShrinePrefab: {fileID: 0}
   talentPanelParent: {fileID: 0}
   arenaSceneName: Arena
+  selectableMaps:
+  - {fileID: 0}
+  - {fileID: 11400000, guid: bf5a0192e2243c24b9ed4a14e1e9b1b7, type: 2}
+  - {fileID: 11400000, guid: 0282d3566a92c764ab4443acf8668cb8, type: 2}
 --- !u!4 &592979866
 Transform:
   m_ObjectHideFlags: 0

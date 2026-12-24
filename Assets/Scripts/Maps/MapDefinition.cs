@@ -21,8 +21,11 @@ namespace RogueTPS.Maps
     [CreateAssetMenu(menuName = "RogueTPS/Map Definition", fileName = "MapDefinition")]
     public sealed class MapDefinition : ScriptableObject
     {
+        /// <summary>没有配置地图资产时显示的地图名（第 1 张地图「冰封科研站」走默认值）。</summary>
+        public const string DefaultTitle = "冰封科研站";
+
         [Header("标识")]
-        public string title = "冰封科研站";
+        public string title = DefaultTitle;
 
         [Tooltip("Boss 波横幅里显示的名字。")]
         public string bossName = "BOSS";

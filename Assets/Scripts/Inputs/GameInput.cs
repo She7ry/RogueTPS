@@ -175,6 +175,18 @@ namespace RogueTPS.Inputs
 #endif
         }
 
+        /// <summary>数字键 1～9 本帧按下了哪个（0 = 没按）。营地的「选择地图」面板用它快速选定。</summary>
+        public static int ReadNumberKeyPressed()
+        {
+#if ENABLE_LEGACY_INPUT_MANAGER
+            for (int i = 0; i < 9; i++)
+            {
+                if (KeyDown((KeyCode)((int)KeyCode.Alpha1 + i))) return i + 1;
+            }
+#endif
+            return 0;
+        }
+
         /// <summary>天赋面板开关（默认 Tab）。</summary>
         public static bool ReadTalentPanelPressed()
         {
