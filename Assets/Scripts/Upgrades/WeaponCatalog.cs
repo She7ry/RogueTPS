@@ -48,6 +48,10 @@ namespace RogueTPS.Upgrades
         public int PelletCap { get; }
         /// <summary>每层多重射击增加的弹丸数（霰弹类 +3，其余 +1）。</summary>
         public int MultishotPelletsPerStack { get; }
+        /// <summary>弹匣容量；0 = 无限弹药或近战无弹匣。</summary>
+        public int MagazineSize { get; }
+        /// <summary>基础换弹时长（秒）；无弹匣时为 0。</summary>
+        public float ReloadTime { get; }
 
         /// <summary>是不是近战武器（按数据判断，不看类别）。</summary>
         public bool IsMelee => MeleeArcDegrees > 0f;
@@ -65,7 +69,8 @@ namespace RogueTPS.Upgrades
             float spreadDegrees, float knockbackImpulse, UpgradeRarity rarity, WeaponType weaponType = WeaponType.Undefined,
             int pelletCount = 1, float splashRadius = 0f, float splashRatio = 0f, int pierceCount = 0,
             float meleeArcDegrees = 0f, float falloffStartDistance = 0f, float falloffEndDistance = 0f,
-            float falloffMinRatio = 1f, int pelletCap = 0, int multishotPelletsPerStack = 1)
+            float falloffMinRatio = 1f, int pelletCap = 0, int multishotPelletsPerStack = 1,
+            int magazineSize = 0, float reloadTime = 0f)
         {
             Name = name;
             Title = title;
@@ -86,6 +91,8 @@ namespace RogueTPS.Upgrades
             FalloffMinRatio = Mathf.Clamp01(falloffMinRatio);
             PelletCap = Mathf.Max(0, pelletCap);
             MultishotPelletsPerStack = Mathf.Max(1, multishotPelletsPerStack);
+            MagazineSize = Mathf.Max(0, magazineSize);
+            ReloadTime = Mathf.Max(0f, reloadTime);
 
             // 穿透与溅射互斥（近战除外：近战的 PierceCount 是命中上限）。
             if (HasSplash && PierceCount > 0 && !IsMelee)
@@ -108,6 +115,7 @@ namespace RogueTPS.Upgrades
                 string text = $"{type} · 弹丸 {PelletCount} · 伤害 {Damage:0.##} · 射速 {FireRate:0.##}/秒 · 射程 {Range:0.##}";
                 if (HasSplash) text += $" · 溅射 {SplashRadius:0.##} m / {SplashRatio * 100f:0.##}%";
                 if (PierceCount > 0) text += $" · 穿透 {PierceCount}";
+                if (MagazineSize > 0) text += $" · 弹匣 {MagazineSize} / 换弹 {ReloadTime:0.##}s";
                 return text;
             }
         }
@@ -122,20 +130,20 @@ namespace RogueTPS.Upgrades
         public static readonly IReadOnlyList<WeaponDefinition> All = new[]
         {
             // 名称, 卡片名, 伤害, 射速, 射程, 散布, 击退, 稀有度, 类别, 弹丸, 溅射半径, 溅射比例, 穿透, 近战弧, 衰减起, 衰减止, 衰减下限, 弹丸上限, 每层多重
-            new WeaponDefinition("AK", "突击步枪", 22f, 6f, 90f, 1.2f, 2.5f, UpgradeRarity.Common, WeaponType.Rifle),
-            new WeaponDefinition("SMG", "冲锋枪", 11f, 13f, 55f, 2.6f, 1.6f, UpgradeRarity.Common, WeaponType.Rifle),
-            new WeaponDefinition("Pistol", "手枪", 25f, 5f, 70f, 0f, 2.0f, UpgradeRarity.Common, WeaponType.Pistol),
-            new WeaponDefinition("Revolver_Small", "小左轮", 32f, 4f, 75f, 0.5f, 2.2f, UpgradeRarity.Common, WeaponType.Pistol),
+            new WeaponDefinition("AK", "突击步枪", 22f, 6f, 90f, 1.2f, 2.5f, UpgradeRarity.Common, WeaponType.Rifle, magazineSize: 30, reloadTime: 1.4f),
+            new WeaponDefinition("SMG", "冲锋枪", 11f, 13f, 55f, 2.6f, 1.6f, UpgradeRarity.Common, WeaponType.Rifle, magazineSize: 40, reloadTime: 1.3f),
+            new WeaponDefinition("Pistol", "手枪", 25f, 5f, 70f, 0f, 2.0f, UpgradeRarity.Common, WeaponType.Pistol, magazineSize: 12, reloadTime: 1.0f),
+            new WeaponDefinition("Revolver_Small", "小左轮", 32f, 4f, 75f, 0.5f, 2.2f, UpgradeRarity.Common, WeaponType.Pistol, magazineSize: 8, reloadTime: 1.4f),
             new WeaponDefinition("Knife_1", "匕首", 65f, 2.6f, 9f, 0f, 3.0f, UpgradeRarity.Common, WeaponType.Melee, 1, 0f, 0f, 1, 120f),
-            new WeaponDefinition("Revolver", "左轮", 52f, 2.5f, 80f, 0.3f, 3.0f, UpgradeRarity.Rare, WeaponType.Pistol),
-            new WeaponDefinition("Shotgun", "霰弹枪", 12f, 1.7f, 32f, 4.5f, 5.0f, UpgradeRarity.Rare, WeaponType.Shotgun, 8, 0f, 0f, 0, 0f, 10f, 32f, 0.5f, 18, 3),
-            new WeaponDefinition("ShortCannon", "短管炮", 20f, 1.35f, 28f, 3.5f, 7.5f, UpgradeRarity.Rare, WeaponType.Shotgun, 6, 0f, 0f, 0, 0f, 8f, 28f, 0.5f, 16, 3),
-            new WeaponDefinition("GrenadeLauncher", "榴弹发射器", 65f, 1.8f, 70f, 2.0f, 5.0f, UpgradeRarity.Rare, WeaponType.Explosive, 1, 4.0f, 0.5f),
+            new WeaponDefinition("Revolver", "左轮", 52f, 2.5f, 80f, 0.3f, 3.0f, UpgradeRarity.Rare, WeaponType.Pistol, magazineSize: 6, reloadTime: 1.6f),
+            new WeaponDefinition("Shotgun", "霰弹枪", 12f, 1.7f, 32f, 4.5f, 5.0f, UpgradeRarity.Rare, WeaponType.Shotgun, 8, 0f, 0f, 0, 0f, 10f, 32f, 0.5f, 18, 3, magazineSize: 8, reloadTime: 1.8f),
+            new WeaponDefinition("ShortCannon", "短管炮", 20f, 1.35f, 28f, 3.5f, 7.5f, UpgradeRarity.Rare, WeaponType.Shotgun, 6, 0f, 0f, 0, 0f, 8f, 28f, 0.5f, 16, 3, magazineSize: 6, reloadTime: 1.7f),
+            new WeaponDefinition("GrenadeLauncher", "榴弹发射器", 65f, 1.8f, 70f, 2.0f, 5.0f, UpgradeRarity.Rare, WeaponType.Explosive, 1, 4.0f, 0.5f, magazineSize: 6, reloadTime: 1.9f),
             new WeaponDefinition("Knife_2", "战术刀", 80f, 2.2f, 10f, 0f, 3.5f, UpgradeRarity.Rare, WeaponType.Melee, 1, 0f, 0f, 2, 120f),
             new WeaponDefinition("Shovel", "铁锹", 120f, 1.5f, 11f, 0f, 6.0f, UpgradeRarity.Rare, WeaponType.Melee, 1, 0f, 0f, 3, 120f),
-            new WeaponDefinition("Sniper", "狙击枪", 120f, 1.0f, 160f, 0.1f, 4.0f, UpgradeRarity.Epic, WeaponType.Sniper, 1, 0f, 0f, 2),
-            new WeaponDefinition("Sniper_2", "重型狙击枪", 150f, 0.85f, 180f, 0.05f, 5.0f, UpgradeRarity.Epic, WeaponType.Sniper, 1, 0f, 0f, 3),
-            new WeaponDefinition("RocketLauncher", "火箭筒", 100f, 1.2f, 100f, 1.0f, 6.0f, UpgradeRarity.Epic, WeaponType.Explosive, 1, 6.0f, 0.6f),
+            new WeaponDefinition("Sniper", "狙击枪", 120f, 1.0f, 160f, 0.1f, 4.0f, UpgradeRarity.Epic, WeaponType.Sniper, 1, 0f, 0f, 2, magazineSize: 5, reloadTime: 2.0f),
+            new WeaponDefinition("Sniper_2", "重型狙击枪", 150f, 0.85f, 180f, 0.05f, 5.0f, UpgradeRarity.Epic, WeaponType.Sniper, 1, 0f, 0f, 3, magazineSize: 4, reloadTime: 2.2f),
+            new WeaponDefinition("RocketLauncher", "火箭筒", 100f, 1.2f, 100f, 1.0f, 6.0f, UpgradeRarity.Epic, WeaponType.Explosive, 1, 6.0f, 0.6f, magazineSize: 4, reloadTime: 2.2f),
         };
 
         /// <summary>按模型名找数值表；找不到返回 null。</summary>

@@ -30,6 +30,17 @@ namespace RogueTPS.Inputs
         public static bool OverrideDebugJumpNext { get; set; }
         public static bool OverrideInteract { get; set; }
         public static bool OverrideTalentPanel { get; set; }
+        public static bool OverrideReroll { get; set; }
+        public static bool OverrideDash { get; set; }
+        public static bool OverrideAimHeld { get; set; }
+        public static bool OverrideEquipment { get; set; }
+        public static bool OverrideReload { get; set; }
+        public static int OverrideWeaponSwitch { get; set; }
+        public static bool OverrideEarlyStart { get; set; }
+        public static bool OverrideCompendium { get; set; }
+        public static bool OverridePause { get; set; }
+        public static bool OverrideQuickRestart { get; set; }
+        public static int OverrideNumberKey { get; set; }
 
         /// <summary>移动：WASD 或方向键，x 向右、y 向前。</summary>
         public static Vector2 ReadMove()
@@ -73,6 +84,17 @@ namespace RogueTPS.Inputs
             if (OverrideEnabled) return OverrideFire;
 #if ENABLE_LEGACY_INPUT_MANAGER
             return UnityEngine.Input.GetMouseButton(0);
+#else
+            return false;
+#endif
+        }
+
+        /// <summary>右键精瞄（ADS）：按住型持续电平，同帧多次读取结果一致、读取绝不清零。</summary>
+        public static bool ReadAimHeld()
+        {
+            if (OverrideEnabled) return OverrideAimHeld;
+#if ENABLE_LEGACY_INPUT_MANAGER
+            return UnityEngine.Input.GetMouseButton(1);
 #else
             return false;
 #endif
@@ -178,13 +200,121 @@ namespace RogueTPS.Inputs
         /// <summary>数字键 1～9 本帧按下了哪个（0 = 没按）。营地的「选择地图」面板用它快速选定。</summary>
         public static int ReadNumberKeyPressed()
         {
+            if (OverrideEnabled)
+            {
+                int number = OverrideNumberKey;
+                OverrideNumberKey = 0;
+                return number;
+            }
 #if ENABLE_LEGACY_INPUT_MANAGER
             for (int i = 0; i < 9; i++)
             {
                 if (KeyDown((KeyCode)((int)KeyCode.Alpha1 + i))) return i + 1;
+                if (KeyDown((KeyCode)((int)KeyCode.Keypad1 + i))) return i + 1;
             }
 #endif
             return 0;
+        }
+
+        /// <summary>换弹（默认 R）：本帧按下，读一次即清。只在活着且非选卡阶段响应，与死亡重开按 Phase 隔离。</summary>
+        public static bool ReadReloadPressed()
+        {
+            if (OverrideEnabled)
+            {
+                bool pressed = OverrideReload;
+                OverrideReload = false;
+                return pressed;
+            }
+#if ENABLE_LEGACY_INPUT_MANAGER
+            return KeyDown(KeyCode.R);
+#else
+            return false;
+#endif
+        }
+
+        /// <summary>
+        /// 切换手持武器请求：滚动滚轮返回 ±1，按 C 或 Q(非选卡时) 返回 +1（循环切到下一槽），没有请求返回 0。
+        /// 读一次即清。
+        /// </summary>
+        public static int ReadWeaponSwitchRequest()
+        {
+            if (OverrideEnabled)
+            {
+                int request = OverrideWeaponSwitch;
+                OverrideWeaponSwitch = 0;
+                return request;
+            }
+#if ENABLE_LEGACY_INPUT_MANAGER
+            float wheel = UnityEngine.Input.GetAxisRaw("Mouse ScrollWheel");
+            if (wheel > 0.01f) return 1;
+            if (wheel < -0.01f) return -1;
+            if (KeyDown(KeyCode.C)) return 1;
+#endif
+            return 0;
+        }
+
+        /// <summary>波间整备阶段立即开战（默认 G）：本帧按下，读一次即清。</summary>
+        public static bool ReadEarlyStartPressed()
+        {
+            if (OverrideEnabled)
+            {
+                bool pressed = OverrideEarlyStart;
+                OverrideEarlyStart = false;
+                return pressed;
+            }
+#if ENABLE_LEGACY_INPUT_MANAGER
+            return KeyDown(KeyCode.G);
+#else
+            return false;
+#endif
+        }
+
+        /// <summary>图鉴 / 战术终端（默认 J）：本帧按下，读一次即清。</summary>
+        public static bool ReadCompendiumPressed()
+        {
+            if (OverrideEnabled)
+            {
+                bool pressed = OverrideCompendium;
+                OverrideCompendium = false;
+                return pressed;
+            }
+#if ENABLE_LEGACY_INPUT_MANAGER
+            return KeyDown(KeyCode.J);
+#else
+            return false;
+#endif
+        }
+
+        /// <summary>暂停与撤退菜单（默认 Esc）：本帧按下，读一次即清。</summary>
+        public static bool ReadPausePressed()
+        {
+            if (OverrideEnabled)
+            {
+                bool pressed = OverridePause;
+                OverridePause = false;
+                return pressed;
+            }
+#if ENABLE_LEGACY_INPUT_MANAGER
+            return KeyDown(KeyCode.Escape);
+#else
+            return false;
+#endif
+        }
+
+        /// <summary>死亡面板立即再来一局（默认 T）：本帧按下，读一次即清。</summary>
+        public static bool ReadQuickRestartPressed()
+        {
+            if (OverrideEnabled)
+            {
+                bool pressed = OverrideQuickRestart;
+                OverrideQuickRestart = false;
+                return pressed;
+            }
+#if ENABLE_LEGACY_INPUT_MANAGER
+            return KeyDown(KeyCode.T);
+#else
+            return false;
+#endif
         }
 
         /// <summary>天赋面板开关（默认 Tab）。</summary>
@@ -204,6 +334,54 @@ namespace RogueTPS.Inputs
 #endif
         }
 
+        /// <summary>重掷三选一（默认 Q）：本帧按下，读一次即清，避免按住标志连扣两次重掷。</summary>
+        public static bool ReadRerollPressed()
+        {
+            if (OverrideEnabled)
+            {
+                bool pressed = OverrideReroll;
+                OverrideReroll = false;
+                return pressed;
+            }
+#if ENABLE_LEGACY_INPUT_MANAGER
+            return KeyDown(KeyCode.Q);
+#else
+            return false;
+#endif
+        }
+
+        /// <summary>冲刺闪避（默认左 / 右 Shift）：本帧按下，读一次即清。</summary>
+        public static bool ReadDashPressed()
+        {
+            if (OverrideEnabled)
+            {
+                bool pressed = OverrideDash;
+                OverrideDash = false;
+                return pressed;
+            }
+#if ENABLE_LEGACY_INPUT_MANAGER
+            return KeyDown(KeyCode.LeftShift) || KeyDown(KeyCode.RightShift);
+#else
+            return false;
+#endif
+        }
+
+        /// <summary>主动装备释放（默认 F）：本帧按下，读一次即清。</summary>
+        public static bool ReadEquipmentPressed()
+        {
+            if (OverrideEnabled)
+            {
+                bool pressed = OverrideEquipment;
+                OverrideEquipment = false;
+                return pressed;
+            }
+#if ENABLE_LEGACY_INPUT_MANAGER
+            return KeyDown(KeyCode.F);
+#else
+            return false;
+#endif
+        }
+
         public static void ClearOverride()
         {
             OverrideMove = Vector2.zero;
@@ -217,6 +395,17 @@ namespace RogueTPS.Inputs
             OverrideDebugJumpNext = false;
             OverrideInteract = false;
             OverrideTalentPanel = false;
+            OverrideReroll = false;
+            OverrideDash = false;
+            OverrideAimHeld = false;
+            OverrideEquipment = false;
+            OverrideReload = false;
+            OverrideWeaponSwitch = 0;
+            OverrideEarlyStart = false;
+            OverrideCompendium = false;
+            OverridePause = false;
+            OverrideQuickRestart = false;
+            OverrideNumberKey = 0;
         }
 
 #if ENABLE_LEGACY_INPUT_MANAGER
@@ -230,6 +419,17 @@ namespace RogueTPS.Inputs
         {
             GameplayEnabled = true;
             OverrideEnabled = false;
+            OverrideReroll = false;
+            OverrideDash = false;
+            OverrideAimHeld = false;
+            OverrideEquipment = false;
+            OverrideReload = false;
+            OverrideWeaponSwitch = 0;
+            OverrideEarlyStart = false;
+            OverrideCompendium = false;
+            OverridePause = false;
+            OverrideQuickRestart = false;
+            OverrideNumberKey = 0;
             ClearOverride();
         }
     }

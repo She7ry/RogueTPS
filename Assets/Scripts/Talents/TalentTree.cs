@@ -201,10 +201,40 @@ namespace RogueTPS.Talents
         }
 
         /// <summary>
+        /// 直接发放结算天赋点（F6 统一结算函数调用）。points &lt;= 0 时不发；发放后立即存档并触发 Changed。
+        /// </summary>
+        public static int GrantPoints(int points)
+        {
+            EnsureLoaded();
+            if (points <= 0) return 0;
+            _points += points;
+            Save();
+            Changed?.Invoke();
+            return points;
+        }
+
+        /// <summary>「大赢家」天赋对每个已击败 Boss 地图的结算额外点数（未点为 0）。</summary>
+        public static int BigWinnerBonusPerBoss
+        {
+            get
+            {
+                EnsureLoaded();
+                return GetRank(BigWinnerId) > 0 ? BigWinnerBonusPerMap : 0;
+            }
+        }
+
+        /// <summary>
         /// 开局（新一局）把累计天赋加成应用到本局：生命、护甲、移速、武器通用修正、重掷次数、
         /// Epic 权重、武器改装等级、开局护盾与护盾回复、开局随机 Rare 武器。未投入任何点数时几乎无副作用。
+        /// rankOverride 非 null 时（F2 天赋封印 Heat 词条）按覆盖后的 ranks 计算，绝不修改存档真实天赋。
         /// </summary>
         public static void ApplyTo(GameDirector game)
+        {
+            ApplyTo(game, null);
+        }
+
+        /// <summary>带 ranks 覆盖版本（F2 天赋封印用）：只读副本，不改动玩家真实天赋存档。</summary>
+        public static void ApplyTo(GameDirector game, IReadOnlyDictionary<string, int> rankOverride)
         {
             if (game == null) return;
             EnsureLoaded();
@@ -225,7 +255,16 @@ namespace RogueTPS.Talents
             for (int i = 0; i < AllNodes.Length; i++)
             {
                 TalentNode node = AllNodes[i];
-                int rank = GetRank(node.Id);
+                int rank;
+                if (rankOverride != null)
+                {
+                    rankOverride.TryGetValue(node.Id, out rank);
+                    rank = Mathf.Clamp(rank, 0, node.MaxRank);
+                }
+                else
+                {
+                    rank = GetRank(node.Id);
+                }
                 if (rank <= 0) continue;
 
                 maxHealth += node.MaxHealthAdd * rank;
@@ -322,7 +361,9 @@ namespace RogueTPS.Talents
             var pool = new List<WeaponDefinition>();
             for (int i = 0; i < all.Count; i++)
             {
-                if (all[i].Rarity == rarity) pool.Add(all[i]);
+                if (all[i].Rarity != rarity) continue;
+                if (!RogueTPS.Progression.UnlockManager.IsWeaponUnlocked(all[i].Name)) continue;
+                pool.Add(all[i]);
             }
             if (pool.Count == 0) return null;
             return pool[UnityEngine.Random.Range(0, pool.Count)];

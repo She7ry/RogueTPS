@@ -75,11 +75,28 @@ namespace RogueTPS.Waves
             if (earlier == null) return first; // 配表为空，或波次在第一行之前：给第一行（可能为 null）
             if (last == null || earlier.wave != last.wave) return earlier;
 
-            int extra = (wave - last.wave) * Mathf.Max(0, endlessSwarmPerWave);
+            int wavesPast = Mathf.Max(0, wave - last.wave);
             WaveRow endless = last.Clone(wave);
-            endless.AddCount(EnemyKind.Swarm, extra);
+            // F5：无尽尾段蜂群仍按 endlessSwarmPerWave 增长，但设单波软上限 60；
+            // 重装 / 远程 / 自爆每多 2 波各 +1（上限各 20），避免后期全场只有蜜蜂。
+            int swarmExtra = wavesPast * Mathf.Max(0, endlessSwarmPerWave);
+            int swarmTarget = Mathf.Min(EndlessSwarmSoftCap, last.swarm + swarmExtra);
+            endless.swarm = Mathf.Max(last.swarm, swarmTarget);
+
+            int otherExtra = wavesPast / 2;
+            if (otherExtra > 0)
+            {
+                endless.heavy = Mathf.Min(EndlessOtherSoftCap, last.heavy + otherExtra);
+                endless.ranged = Mathf.Min(EndlessOtherSoftCap, last.ranged + otherExtra);
+                endless.bomber = Mathf.Min(EndlessOtherSoftCap, last.bomber + otherExtra);
+            }
             return endless;
         }
+
+        /// <summary>无尽尾段单波蜂群软上限（性能与同屏压力红线）。</summary>
+        public const int EndlessSwarmSoftCap = 60;
+        /// <summary>无尽尾段单波重装 / 远程 / 自爆各自软上限。</summary>
+        public const int EndlessOtherSoftCap = 20;
 
         /// <summary>取某一类敌人的生成参数；配表里没配这一类时返回 null（刷怪器按默认参数处理）。</summary>
         public EnemyTypeConfig GetType(EnemyKind kind)

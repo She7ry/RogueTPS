@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using RogueTPS.Characters;
+using RogueTPS.Combat;
 using RogueTPS.Game;
 using RogueTPS.Maps;
 using UnityEngine;
@@ -50,6 +51,86 @@ namespace RogueTPS.Enemies
         private float _mazeRepathTimer;
         private Vector3 _mazeWaypoint;
         private bool _hasMazeWaypoint;
+        private float _slowPercent;
+        private float _slowTimer;
+        private float _freezeTimer;
+        private EnemyTag _tag;
+        private Transform _lastTarget;
+        private DecoyTarget _decoyRollTarget;
+        private bool _decoyRollHit;
+        private DecoyTarget _attackDecoy;
+        private readonly Dictionary<object, float> _speedMultipliers = new Dictionary<object, float>();
+        private readonly Dictionary<object, float> _attackRateMultipliers = new Dictionary<object, float>();
+        private float _bannerSpeedMultiplier = 1f;
+        private float _bannerAttackRateMultiplier = 1f;
+
+        /// <summary>外部控制（Boss 技能等）：为 true 时跳过 AI、攻击与重力，直接用 ExternalVelocity 驱动移动。</summary>
+        public bool ExternalControl { get; set; }
+
+        /// <summary>藏宝室挑战房（E4）里主阶段不是 Fighting，独立刷出的敌人靠它照常行动；离开挑战房即清除。</summary>
+        public bool ForceActiveForChallenge { get; set; }
+
+        /// <summary>外部控制使用的完整 3D 速度（米/秒）。</summary>
+        public Vector3 ExternalVelocity { get; set; }
+
+        /// <summary>外部倍率源注册（减速、光环、词缀等）；同一来源重复设置会覆盖。</summary>
+        public void SetSpeedMultiplier(object source, float multiplier)
+        {
+            if (source == null) return;
+            _speedMultipliers[source] = Mathf.Max(0f, multiplier);
+        }
+
+        public void ClearSpeedModifier(object source)
+        {
+            if (source != null) _speedMultipliers.Remove(source);
+        }
+
+        public void SetAttackRateMultiplier(object source, float multiplier)
+        {
+            if (source == null) return;
+            _attackRateMultipliers[source] = Mathf.Max(0.05f, multiplier);
+        }
+
+        public void ClearAttackRateModifier(object source)
+        {
+            if (source != null) _attackRateMultipliers.Remove(source);
+        }
+
+        /// <summary>所有外部攻击频率乘数（含动画/加载光环）的乘积；攻击间隔 = attackInterval / 它。</summary>
+        public float AttackRateMultiplier
+        {
+            get
+            {
+                float product = _bannerAttackRateMultiplier;
+                foreach (var pair in _attackRateMultipliers) product *= pair.Value;
+                return Mathf.Max(0.05f, product);
+            }
+        }
+
+        /// <summary>所有外部移动速度乘数的乘积（不含冻结与 ApplySlow 的 _slowPercent）。</summary>
+        public float ExternalSpeedMultiplier
+        {
+            get
+            {
+                float product = _bannerSpeedMultiplier;
+                foreach (var pair in _speedMultipliers) product *= pair.Value;
+                return Mathf.Max(0f, product);
+            }
+        }
+
+        /// <summary>瞬移/校正位置（Boss 跃击落地等）：暂时关闭 CharacterController 直接写坐标。</summary>
+        public void SnapTo(Vector3 position)
+        {
+            if (_controller == null)
+            {
+                transform.position = position;
+                return;
+            }
+            bool wasEnabled = _controller.enabled;
+            _controller.enabled = false;
+            transform.position = position;
+            _controller.enabled = wasEnabled;
+        }
 
         public float MoveSpeed
         {
@@ -80,6 +161,51 @@ namespace RogueTPS.Enemies
         /// <summary>是否已交给外部 AI（远程 / 自爆）接管。</summary>
         public bool HasBrain => _brain != null;
 
+        /// <summary>当前有效移速（已乘减速、外部倍率与战旗光环）：移动与 AI 速度都读它，MoveSpeed 保留原始值。</summary>
+        public float EffectiveMoveSpeed => _freezeTimer > 0f
+            ? 0f
+            : moveSpeed * ExternalSpeedMultiplier * (1f - Mathf.Clamp01(_slowPercent));
+
+        /// <summary>当前减速比例（0~0.9）。</summary>
+        public float SlowPercent => _slowPercent;
+
+        /// <summary>减速剩余秒数。</summary>
+        public float SlowTimeLeft => Mathf.Max(0f, _slowTimer);
+
+        /// <summary>是否被冻结（寒冰新星）：冻结期间不移动、不攻击、不驱动 AI。</summary>
+        public bool IsFrozen => _freezeTimer > 0f;
+
+        /// <summary>冻结剩余秒数。</summary>
+        public float FreezeTimeLeft => Mathf.Max(0f, _freezeTimer);
+
+        /// <summary>施加冻结（非 Boss 敌人用）：持续期间移速为 0 且无法行动。</summary>
+        public void ApplyFreeze(float duration)
+        {
+            if (duration <= 0f) return;
+            _freezeTimer = Mathf.Max(_freezeTimer, duration);
+            _hasMazeWaypoint = false;
+            CancelInvoke(nameof(DealDamage));
+        }
+
+        /// <summary>施加移速降低（爆燃冲击等）：比例 0.2 = -20%，取更强效果并刷新时长。</summary>
+        public void ApplySlow(float percent, float duration)
+        {
+            if (percent <= 0f || duration <= 0f) return;
+            _slowPercent = Mathf.Max(_slowPercent, Mathf.Clamp(percent, 0f, 0.9f));
+            _slowTimer = Mathf.Max(_slowTimer, duration);
+        }
+
+        /// <summary>
+        /// 按距离施加击退（残影冲击 4 m）：直接设定会衰减到该位移的初速度，不受 maxKnockbackSpeed 限制，
+        /// 仍按 knockbackScale（重装 / Boss 更难推动）缩放。
+        /// </summary>
+        public void ApplyKnockbackDistance(Vector3 direction, float distance)
+        {
+            direction.y = 0f;
+            if (direction.sqrMagnitude < 0.0001f || distance <= 0f) return;
+            _knockbackVelocity += direction.normalized * (distance * knockbackDamping) * knockbackScale;
+        }
+
         /// <summary>把方向与攻击交给外部 AI；传 null 恢复自带近战。</summary>
         public void SetBrain(EnemyBrainBase brain)
         {
@@ -89,8 +215,9 @@ namespace RogueTPS.Enemies
         /// <summary>朝指定方向走的水平速度：被掩体挡住时绕开，并和同伴保持间距。外部 AI 也用这个。</summary>
         public Vector3 GetChaseVelocity(Vector3 direction)
         {
-            if (direction.sqrMagnitude < 0.0001f) return Separation() * moveSpeed * 0.6f;
-            return Steer(direction) * moveSpeed + Separation() * moveSpeed * 0.6f;
+            float speed = EffectiveMoveSpeed;
+            if (direction.sqrMagnitude < 0.0001f) return Separation() * speed * 0.6f;
+            return Steer(direction) * speed + Separation() * speed * 0.6f;
         }
 
         /// <summary>
@@ -102,10 +229,11 @@ namespace RogueTPS.Enemies
             if (MazeGrid.Current == null) return GetChaseVelocity(direction);
 
             GameDirector game = GameDirector.Instance;
-            Transform target = game != null ? game.PlayerTransform : null;
+            Transform target = _lastTarget != null ? _lastTarget : (game != null ? game.PlayerTransform : null);
             Vector3 targetPosition = target != null ? target.position : transform.position + direction * 4f;
             Vector3 pathDirection = GetPathDirection(direction, targetPosition);
-            return Steer(pathDirection) * moveSpeed + Separation() * moveSpeed * 0.6f;
+            float speed = EffectiveMoveSpeed;
+            return Steer(pathDirection) * speed + Separation() * speed * 0.6f;
         }
 
         /// <summary>
@@ -137,6 +265,9 @@ namespace RogueTPS.Enemies
 
         /// <summary>当前击退速度（米/秒）。</summary>
         public Vector3 KnockbackVelocity => _knockbackVelocity;
+
+        /// <summary>本帧选定的行动目标（玩家或诱饵分身；测试观察用）。</summary>
+        public Transform CurrentTarget => _lastTarget;
 
         /// <summary>受击击退：叠加一个冲量速度（只取水平分量），之后在 Update 里衰减。</summary>
         public void ApplyKnockback(Vector3 impulse)
@@ -185,15 +316,54 @@ namespace RogueTPS.Enemies
             if (_health != null && _health.IsDead) return;
 
             GameDirector game = GameDirector.Instance;
-            Transform target = game != null ? game.PlayerTransform : null;
-            bool canAct = game != null
-                && game.CurrentPhase == GameDirector.Phase.Fighting
-                && target != null
-                && game.PlayerHealth != null
-                && !game.PlayerHealth.IsDead;
+            Transform player = game != null ? game.PlayerTransform : null;
+            bool targetIsDecoy;
+            Transform target = ResolveCombatTarget(player, out targetIsDecoy);
+            _lastTarget = target;
 
             float dt = Mathf.Min(Time.deltaTime, 0.05f);
             if (_mazeRepathTimer > 0f) _mazeRepathTimer -= dt;
+            if (_slowTimer > 0f)
+            {
+                _slowTimer -= dt;
+                if (_slowTimer <= 0f)
+                {
+                    _slowTimer = 0f;
+                    _slowPercent = 0f;
+                }
+            }
+            if (_freezeTimer > 0f)
+            {
+                _freezeTimer -= dt;
+                if (_freezeTimer <= 0f) _freezeTimer = 0f;
+            }
+
+            // 战旗光环等外部光环每帧刷新；没有光环时返回 1,1。
+            EnemyAffix.GetBannerMultipliers(transform.position, this, out float bannerSpeed, out float bannerAttack);
+            _bannerSpeedMultiplier = bannerSpeed;
+            _bannerAttackRateMultiplier = bannerAttack;
+
+            // 外部控制（Boss 技能）：不跑 AI / 重力，由 BossSkillController 的速度驱动移动。
+            if (ExternalControl)
+            {
+                if (_knockbackVelocity.sqrMagnitude > 0.0001f)
+                {
+                    _knockbackVelocity *= Mathf.Exp(-knockbackDamping * dt);
+                    if (_knockbackVelocity.sqrMagnitude < 0.0004f) _knockbackVelocity = Vector3.zero;
+                }
+                if (_health != null && _health.IsDead) return;
+                Vector3 external = _freezeTimer > 0f ? Vector3.zero : ExternalVelocity;
+                _controller.Move((external + _knockbackVelocity) * dt);
+                if (LeashBounds.HasValue) ClampToLeash(LeashBounds.Value);
+                if (visual != null) visual.TickLocomotion(true, external.magnitude, external.y);
+                return;
+            }
+
+            bool canAct = game != null
+                && (game.CurrentPhase == GameDirector.Phase.Fighting || ForceActiveForChallenge)
+                && target != null
+                && game.PlayerHealth != null
+                && !game.PlayerHealth.IsDead;
 
             bool grounded;
             if (flying)
@@ -214,7 +384,7 @@ namespace RogueTPS.Enemies
             float distance = toTarget.magnitude;
             Vector3 wish = Vector3.zero;
 
-            if (canAct)
+            if (canAct && _freezeTimer <= 0f)
             {
                 Vector3 direction = distance > 0.01f ? toTarget / distance : transform.forward;
                 if (_brain != null && _brain.isActiveAndEnabled)
@@ -225,7 +395,8 @@ namespace RogueTPS.Enemies
                 else if (distance > attackRange)
                 {
                     Vector3 chaseDirection = GetPathDirection(direction, target.position);
-                    wish = Steer(chaseDirection) * moveSpeed + Separation() * moveSpeed * 0.6f;
+                    float chaseSpeed = EffectiveMoveSpeed;
+                    wish = Steer(chaseDirection) * chaseSpeed + Separation() * chaseSpeed * 0.6f;
                     RotateTowards(wish.sqrMagnitude > 0.01f ? wish : chaseDirection);
                 }
                 else
@@ -234,7 +405,8 @@ namespace RogueTPS.Enemies
                     _attackCooldown -= Time.deltaTime;
                     if (_attackCooldown <= 0f)
                     {
-                        _attackCooldown = attackInterval;
+                        _attackCooldown = attackInterval / Mathf.Max(0.1f, AttackRateMultiplier);
+                        _attackDecoy = targetIsDecoy ? DecoyTarget.Current : null;
                         if (visual != null) visual.PlayPunch();
                         Invoke(nameof(DealDamage), attackHitDelay);
                     }
@@ -291,12 +463,60 @@ namespace RogueTPS.Enemies
         private void DealDamage()
         {
             if (_health != null && _health.IsDead) return;
+            if (ExternalControl) return; // Boss 技能接管期间取消延迟触发的普攻
+            if (_freezeTimer > 0f) return; // 前摇中进入冻结：本次挥击落空
+
+            // 诱饵分身：近战攻击优先打在分身上；分身已消失则落空（不回落到玩家）。
+            DecoyTarget decoy = _attackDecoy;
+            _attackDecoy = null;
+            if (decoy != null)
+            {
+                if (!decoy.IsActive) return;
+                Vector3 toDecoy = decoy.transform.position - transform.position;
+                toDecoy.y = 0f;
+                if (toDecoy.magnitude <= attackRange + 0.4f) decoy.TakeDamage(attackDamage);
+                return;
+            }
+
             GameDirector game = GameDirector.Instance;
             if (game == null || game.PlayerTransform == null || game.PlayerHealth == null) return;
 
             Vector3 to = game.PlayerTransform.position - transform.position;
             to.y = 0f;
             if (to.magnitude <= attackRange + 0.4f) game.PlayerHealth.TakeDamage(attackDamage);
+        }
+
+        /// <summary>
+        /// 选择本帧行动目标：诱饵分身有效时，10 米内非 Boss 敌人优先打分身；
+        /// 远程敌人对每个分身实例只掷一次 50% 转火判定；Boss 免疫嘲讽。
+        /// </summary>
+        private Transform ResolveCombatTarget(Transform player, out bool isDecoy)
+        {
+            isDecoy = false;
+            if (player == null) return null;
+
+            DecoyTarget decoy = DecoyTarget.Current;
+            if (decoy == null || !decoy.IsActive) return player;
+
+            if (_tag == null) _tag = GetComponent<EnemyTag>();
+            if (_tag != null && _tag.IsBoss) return player;
+
+            Vector3 toDecoy = decoy.transform.position - transform.position;
+            toDecoy.y = 0f;
+            if (toDecoy.magnitude > DecoyTarget.TauntRadius) return player;
+
+            if (_brain is RangedEnemyBrain)
+            {
+                if (_decoyRollTarget != decoy)
+                {
+                    _decoyRollTarget = decoy;
+                    _decoyRollHit = Random.value < 0.5f;
+                }
+                if (!_decoyRollHit) return player;
+            }
+
+            isDecoy = true;
+            return decoy.transform;
         }
 
         private Vector3 Steer(Vector3 desired)

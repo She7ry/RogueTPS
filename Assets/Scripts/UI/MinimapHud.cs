@@ -44,6 +44,7 @@ namespace RogueTPS.UI
         private byte[] _cellState;
         private Vector2Int _lastCell;
         private bool _hasLastCell;
+        private int _lastWalkableCount = -1;
         private MapExit _exit;
         private float _timer;
         private bool _panelVisible;
@@ -153,6 +154,7 @@ namespace RogueTPS.UI
             _grid = grid;
             _cellState = new byte[grid.Columns * grid.Rows];
             _hasLastCell = false;
+            _lastWalkableCount = -1;
             _exit = null;
             _timer = 0f;
             _cells.Bind(grid, _cellState);
@@ -170,6 +172,12 @@ namespace RogueTPS.UI
             if (player != null)
             {
                 Vector3 position = player.position;
+                // E5 隐藏裂缝墙打爆后 WalkableCount 变化：强制按当前位置重揭一次迷雾（新开的密室立刻出现在小地图）。
+                if (grid.WalkableCount != _lastWalkableCount)
+                {
+                    _lastWalkableCount = grid.WalkableCount;
+                    _hasLastCell = false;
+                }
                 Vector2Int cell = grid.WorldToCell(position);
                 if (!grid.IsWalkable(cell.x, cell.y)) cell = grid.WorldToCell(grid.NearestWalkable(position));
                 if (!_hasLastCell || cell != _lastCell)

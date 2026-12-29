@@ -3,6 +3,7 @@ using RogueTPS.Characters;
 using RogueTPS.Game;
 using RogueTPS.Inputs;
 using RogueTPS.Maps;
+using RogueTPS.Player;
 using RogueTPS.Upgrades;
 using TMPro;
 using UnityEngine;
@@ -34,6 +35,8 @@ namespace RogueTPS.UI
         private const string MazeExitHintText = "入口已开启 · 跟着小地图前往迷宫深处";
         private static readonly Color RareColor = new Color(0.38f, 0.68f, 1f);
         private static readonly Color EpicColor = new Color(0.80f, 0.48f, 1f);
+        private static readonly Color DashReadyColor = new Color(0.36f, 0.84f, 0.48f, 1f);
+        private static readonly Color DashCoolingColor = new Color(0.22f, 0.24f, 0.28f, 0.9f);
 
         private GameDirector _game;
         private RectTransform _crosshair;
@@ -48,11 +51,22 @@ namespace RogueTPS.UI
         private float _fadeDuration;
         private bool _fading;
         private GameObject _upgradePanel;
+        private TextMeshProUGUI _upgradeTitle;
         private TextMeshProUGUI _upgradeSubtitle;
+        private TextMeshProUGUI _upgradeHint;
+        private TextMeshProUGUI _relicText;
+        private TextMeshProUGUI _coinText;
+        private TextMeshProUGUI _modifierText;
+        private TextMeshProUGUI _ammoText;
+        private TextMeshProUGUI _interactPromptText;
+        private TextMeshProUGUI _toastText;
+        private float _toastTimer;
         private TextMeshProUGUI[] _cardTitles;
         private TextMeshProUGUI[] _cardDescriptions;
         private TextMeshProUGUI[] _cardRarities;
+        private TextMeshProUGUI[] _cardLockTexts;
         private Image[] _cardImages;
+        private GameObject[] _cardRoots;
         private RawImage[] _cardPreviews;
         private WeaponPreviewRig[] _cardRigs;
         private Button _rerollButton;
@@ -64,6 +78,10 @@ namespace RogueTPS.UI
         private TextMeshProUGUI _weaponBadgeText;
         private BuffSlotView[] _buffSlots;
         private WeaponTierVisual _tierVisual;
+        private Image[] _dashChargeImages;
+        private TextMeshProUGUI _dashCooldownText;
+        private Image _equipmentFill;
+        private TextMeshProUGUI _equipmentText;
 
         /// <summary>Buff 条上的一格：底图 + 文字 + 描边。</summary>
         private sealed class BuffSlotView
@@ -147,12 +165,55 @@ namespace RogueTPS.UI
             _waveText.text = _game.Wave > 0 ? $"{_game.MapTitle} · 第 {_game.Wave} 波" : $"{_game.MapTitle} · 准备";
 
             bool exitOpen = _game.CurrentPhase == GameDirector.Phase.ExitOpen;
+            bool breather = _game.CurrentPhase == GameDirector.Phase.Breather;
             string exitHint = MazeGrid.Current != null ? MazeExitHintText : ExitHintText;
-            _enemiesText.text = exitOpen ? exitHint : $"剩余敌人 {_game.EnemiesRemaining}";
-            _enemiesText.color = exitOpen ? ExitHintColor : TextColor;
+            if (exitOpen)
+            {
+                string routeHint = _game.ObjectiveStatusText;
+                _enemiesText.text = string.IsNullOrEmpty(routeHint) ? exitHint : routeHint;
+                _enemiesText.color = ExitHintColor;
+            }
+            else if (breather)
+            {
+                _enemiesText.text = $"整备中 · {Mathf.CeilToInt(_game.BreatherRemaining)} s 后下一波开始 · 按 G 立即开战";
+                _enemiesText.color = ExitHintColor;
+            }
+            else
+            {
+                string objective = _game.ObjectiveStatusText;
+                _enemiesText.text = string.IsNullOrEmpty(objective) ? $"剩余敌人 {_game.EnemiesRemaining}" : objective;
+                _enemiesText.color = string.IsNullOrEmpty(objective) ? TextColor : new Color(0.55f, 0.85f, 1f);
+            }
 
             RefreshConditionalStates();
             RefreshTierVisual();
+            RefreshDashCharges();
+            RefreshEquipment();
+            RefreshEconomyAndAmmo();
+
+            if (_toastTimer > 0f)
+            {
+                _toastTimer -= Time.unscaledDeltaTime;
+                _toastText.alpha = Mathf.Clamp01(_toastTimer / 0.4f);
+                if (_toastTimer <= 0f) _toastText.gameObject.SetActive(false);
+            }
+
+            // 三选一面板打开时：4/5/6 切换 1/2/3 号卡位的锁定态（1/2/3 选卡与 Q 重掷由 GameDirector 读）。
+            if (_game.IsOfferingUpgrades && _game.CanToggleLock)
+            {
+                int number = GameInput.ReadNumberKeyPressed();
+                if (number >= 4 && number <= 6)
+                {
+                    _game.ToggleLockSlot(number - 4);
+                }
+            }
+
+            if (_relicText != null)
+            {
+                string relicTitle = _game.CoreRelicTitle;
+                string relicText = string.IsNullOrEmpty(relicTitle) ? string.Empty : $"核心异能：{relicTitle}";
+                if (_relicText.text != relicText) _relicText.text = relicText;
+            }
 
             if (_bannerTimer > 0f)
             {
@@ -241,16 +302,40 @@ namespace RogueTPS.UI
             {
                 bool has = i < offer.Count;
                 UpgradeDefinition upgrade = has ? offer[i] : null;
-                _cardTitles[i].text = has ? upgrade.Title : "";
-                _cardDescriptions[i].text = has ? CardDescription(upgrade) + DormantHint(upgrade) : "";
-                _cardRarities[i].text = has ? RarityLabel(upgrade) : "";
-                _cardRarities[i].color = has ? RarityColor(upgrade.Rarity) : TextColor;
-                _cardImages[i].color = has ? CardColorFor(upgrade) : CardColor;
+                if (_cardRoots != null && _cardRoots[i] != null) _cardRoots[i].SetActive(has);
+                if (!has) continue;
+                _cardTitles[i].text = upgrade.Title;
+                _cardDescriptions[i].text = CardDescription(upgrade) + DormantHint(upgrade);
+                _cardRarities[i].text = RarityLabel(upgrade);
+                _cardRarities[i].color = RarityColor(upgrade.Rarity);
+                _cardImages[i].color = CardColorFor(upgrade);
                 RefreshCardPreview(i, upgrade);
             }
             RefreshSubtitle();
             RefreshReroll();
+            RefreshOfferLocks();
+            if (_upgradeHint != null && _game != null) _upgradeHint.text = _game.OfferHintText;
             _upgradePanel.SetActive(true);
+        }
+
+        /// <summary>面板已显示时原地刷新订阅内容（锁定切换/指令模式翻页用，不重建预览）。</summary>
+        public void RefreshOfferDisplay()
+        {
+            if (_game == null) return;
+            ShowUpgrades(_game.CurrentOffer);
+        }
+
+        /// <summary>刷新卡位锁定角标（4/5/6 切换后调用；由 ShowUpgrades 或 ToggleLockSlot 触发）。</summary>
+        private void RefreshOfferLocks()
+        {
+            if (_cardLockTexts == null || _game == null) return;
+            for (int i = 0; i < CardCount; i++)
+            {
+                TextMeshProUGUI lockText = _cardLockTexts[i];
+                if (lockText == null) continue;
+                bool visible = _game.IsOfferingUpgrades && _game.CanToggleLock && _game.IsSlotLocked(i);
+                lockText.gameObject.SetActive(visible);
+            }
         }
 
         /// <summary>
@@ -339,24 +424,18 @@ namespace RogueTPS.UI
                 return;
             }
 
-            bool bossWave = _game.Spawner != null && _game.Spawner.IsBossWave;
-            if (!bossWave)
-            {
-                _upgradeSubtitle.text = $"{_game.MapTitle} · 第 {_game.Wave} 波结算";
-                return;
-            }
-
-            _upgradeSubtitle.text = _game.IsLastMap
-                ? $"{_game.MapTitle} · Boss 已击破"
-                : $"{_game.MapTitle} · Boss 已击破 · 选完开启入口";
+            string title = _game.OfferTitleText;
+            string subtitle = _game.OfferSubtitleText;
+            if (_upgradeTitle != null) _upgradeTitle.text = title;
+            _upgradeSubtitle.text = subtitle;
         }
 
-        /// <summary>重掷按钮上的剩余次数；次数用完后按钮不可点。</summary>
+        /// <summary>重掷按钮文案与可点状态由 GameDirector 统一决定（核心异能/指令权柄/稀有宝箱/次数）。</summary>
         private void RefreshReroll()
         {
-            int left = _game != null ? _game.RerollsRemaining : 0;
-            _rerollText.text = left > 0 ? $"重掷（剩余 {left} 次）" : "重掷（已用完）";
-            _rerollButton.interactable = left > 0;
+            if (_game == null) return;
+            _rerollText.text = _game.RerollButtonText;
+            _rerollButton.interactable = _game.CanRerollCurrentOffer;
         }
 
         private static string RarityLabel(UpgradeDefinition upgrade)
@@ -365,7 +444,13 @@ namespace RogueTPS.UI
                 : upgrade.Rarity == UpgradeRarity.Rare ? "稀有"
                 : "普通";
 
+            if (upgrade.IsCoreRelic) return "核心异能 · 本局限选一次";
+            if (upgrade.IsAwakening) return $"角色觉醒 · {rarity}";
+            if (upgrade.IsOverclock) return "武器超频改造";
+            if (upgrade.IsCursed) return $"月相 · {rarity}";
+            if (upgrade.IsEvolution) return $"流派进化 · {rarity}";
             if (upgrade.IsWeapon) return $"武器 · {WeaponTypeInfo.DisplayName(upgrade.Weapon.WeaponType)} · {rarity}";
+            if (upgrade.IsEquipment) return $"主动装备 · {rarity}";
             if (upgrade.Scope == UpgradeScope.Exclusive) return $"{WeaponTypeInfo.DisplayName(upgrade.WeaponType)} 专有 · {rarity}";
             return $"通用 · {rarity}";
         }
@@ -373,6 +458,8 @@ namespace RogueTPS.UI
         /// <summary>卡面描述：武器卡用数值表生成的描述；专有卡在末尾追加换枪休眠说明。</summary>
         private static string CardDescription(UpgradeDefinition upgrade)
         {
+            if (upgrade.IsCoreRelic) return $"开局核心异能 · 本局限选一次\n{upgrade.Description}";
+            if (upgrade.IsOverclock) return $"仅对当前武器生效，换回该枪时仍保留\n{upgrade.Description}";
             if (upgrade.IsWeapon) return upgrade.Weapon.Description;
             if (upgrade.Scope == UpgradeScope.Exclusive)
             {
@@ -408,12 +495,36 @@ namespace RogueTPS.UI
             }
         }
 
-        /// <summary>卡片底色：专有卡往底色里掺 16% 类别色，其他卡掺 16% 稀有度颜色。</summary>
+        /// <summary>卡片底色：专有卡往底色里掺 16% 类别色，装备卡掺青蓝色，其他卡掺 16% 稀有度颜色。</summary>
         private static Color CardColorFor(UpgradeDefinition upgrade)
         {
+            if (upgrade.IsCoreRelic)
+            {
+                return Color.Lerp(CardColor, new Color(1f, 0.82f, 0.29f, 1f), 0.28f);
+            }
+            if (upgrade.IsCursed)
+            {
+                return Color.Lerp(CardColor, new Color(0.36f, 0.12f, 0.46f, 1f), 0.42f);
+            }
+            if (upgrade.IsAwakening)
+            {
+                return Color.Lerp(CardColor, new Color(1f, 0.78f, 0.22f, 1f), 0.30f);
+            }
+            if (upgrade.IsOverclock)
+            {
+                return Color.Lerp(CardColor, new Color(0.25f, 0.82f, 0.95f, 1f), 0.28f);
+            }
+            if (upgrade.IsEvolution)
+            {
+                return Color.Lerp(CardColor, new Color(1f, 0.82f, 0.29f, 1f), 0.24f);
+            }
             if (upgrade.Scope == UpgradeScope.Exclusive)
             {
                 return Color.Lerp(CardColor, WeaponTypeInfo.Color(upgrade.WeaponType), 0.16f);
+            }
+            if (upgrade.IsEquipment)
+            {
+                return Color.Lerp(CardColor, new Color(0.2f, 0.75f, 0.9f, 1f), 0.22f);
             }
             return Color.Lerp(CardColor, RarityColor(upgrade.Rarity), 0.16f);
         }
@@ -423,6 +534,46 @@ namespace RogueTPS.UI
             // 面板关闭即释放卡片预览的 RenderTexture 与相机。
             DisposeAllCardPreviews();
             _upgradePanel.SetActive(false);
+        }
+
+        /// <summary>底部居中交互提示条（InteractableManager 每帧写入；空串隐藏）。</summary>
+        public void SetInteractPrompt(string text)
+        {
+            if (_interactPromptText == null) return;
+            bool visible = !string.IsNullOrEmpty(text);
+            if (_interactPromptText.gameObject.activeSelf != visible) _interactPromptText.gameObject.SetActive(visible);
+            if (visible && _interactPromptText.text != text) _interactPromptText.text = text;
+        }
+
+        /// <summary>上方短提示（金币不足、解锁、奖励等）：不抢占波次横幅，2.6 秒后淡出。</summary>
+        public void ShowToast(string text)
+        {
+            EnsureBuilt();
+            if (_toastText == null || string.IsNullOrEmpty(text)) return;
+            _toastText.text = text;
+            _toastText.alpha = 1f;
+            _toastText.gameObject.SetActive(true);
+            _toastTimer = 2.6f;
+        }
+
+        /// <summary>主控（GameDirector）读取的弹药与货币显示刷新。</summary>
+        private void RefreshEconomyAndAmmo()
+        {
+            if (_coinText != null)
+            {
+                string coins = $"晶币 {_game.Coins}";
+                if (_coinText.text != coins) _coinText.text = coins;
+            }
+            if (_modifierText != null)
+            {
+                string modifier = _game.RunModifierSummary;
+                if (_modifierText.text != modifier) _modifierText.text = modifier;
+            }
+            if (_ammoText != null)
+            {
+                string ammo = _game.AmmoDisplayText;
+                if (_ammoText.text != ammo) _ammoText.text = ammo;
+            }
         }
 
         /// <summary>死亡面板。文案里的重开提示由 GameDirector.RestartHint 给出（回营地或重开）。</summary>
@@ -466,6 +617,8 @@ namespace RogueTPS.UI
             Transform root = canvasGo.transform;
 
             BuildHealth(root);
+            BuildDashCharges(root);
+            BuildEquipmentSlot(root);
             BuildWeaponArea(root);
             BuildStatus(root);
             BuildCrosshair(root);
@@ -508,10 +661,10 @@ namespace RogueTPS.UI
         private void BuildWeaponArea(Transform root)
         {
             _weaponNameText = CreateText(root, "", 22f, TextAlignmentOptions.Left);
-            Place(_weaponNameText.rectTransform, Vector2.zero, Vector2.zero, Vector2.zero, new Vector2(48f, 6f), new Vector2(220f, 36f));
+            Place(_weaponNameText.rectTransform, Vector2.zero, Vector2.zero, Vector2.zero, new Vector2(48f, 6f), new Vector2(300f, 36f));
 
             _weaponBadgeImage = CreateImage(root, "WeaponTypeBadge", Color.gray);
-            Place(_weaponBadgeImage.rectTransform, Vector2.zero, Vector2.zero, Vector2.zero, new Vector2(276f, 10f), new Vector2(64f, 26f));
+            Place(_weaponBadgeImage.rectTransform, Vector2.zero, Vector2.zero, Vector2.zero, new Vector2(354f, 10f), new Vector2(64f, 26f));
 
             _weaponBadgeText = CreateText(_weaponBadgeImage.transform, "", 18f, TextAlignmentOptions.Center);
             Place(_weaponBadgeText.rectTransform, Vector2.zero, Vector2.one, Center, Vector2.zero, Vector2.zero);
@@ -523,7 +676,7 @@ namespace RogueTPS.UI
                 var slotGo = new GameObject($"BuffSlot{i + 1}", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Outline));
                 slotGo.transform.SetParent(root, false);
                 Place(slotGo.GetComponent<RectTransform>(), Vector2.zero, Vector2.zero, Vector2.zero,
-                    new Vector2(360f + i * 78f, 2f), new Vector2(72f, 44f));
+                    new Vector2(440f + i * 78f, 2f), new Vector2(72f, 44f));
 
                 var background = slotGo.GetComponent<Image>();
                 background.color = PanelColor;
@@ -549,8 +702,8 @@ namespace RogueTPS.UI
         {
             if (_game == null || _weaponNameText == null) return;
 
-            string title = _game.CurrentWeaponTitle;
-            _weaponNameText.text = string.IsNullOrEmpty(title) ? _game.CurrentWeaponName : title;
+            string display = _game.WeaponDisplayText;
+            _weaponNameText.text = string.IsNullOrEmpty(display) ? _game.CurrentWeaponName : display;
 
             WeaponType type = _game.CurrentWeaponType;
             _weaponBadgeText.text = WeaponTypeInfo.DisplayName(type);
@@ -654,6 +807,96 @@ namespace RogueTPS.UI
             Place(_healthText.rectTransform, Vector2.zero, Vector2.zero, Vector2.zero, new Vector2(48f, 86f), new Vector2(380f, 40f));
         }
 
+        /// <summary>左下角武器区旁（生命文字上方）的主动装备槽：装备名 + 星级 + 冷却填充条 + 秒数。</summary>
+        private void BuildEquipmentSlot(Transform root)
+        {
+            Image background = CreateImage(root, "EquipmentSlot", PanelColor);
+            background.raycastTarget = false;
+            Place(background.rectTransform, Vector2.zero, Vector2.zero, Vector2.zero, new Vector2(48f, 132f), new Vector2(380f, 48f));
+
+            _equipmentFill = CreateImage(background.transform, "EquipmentFill", new Color(0.25f, 0.68f, 0.95f, 0.85f));
+            _equipmentFill.raycastTarget = false;
+            Place(_equipmentFill.rectTransform, Vector2.zero, Vector2.one, new Vector2(0f, 0.5f), Vector2.zero, Vector2.zero);
+
+            _equipmentText = CreateText(background.transform, "", 20f, TextAlignmentOptions.Left);
+            Place(_equipmentText.rectTransform, Vector2.zero, Vector2.one, Center, Vector2.zero, Vector2.zero);
+            _equipmentText.rectTransform.offsetMin = new Vector2(12f, 0f);
+            _equipmentText.rectTransform.offsetMax = new Vector2(-12f, 0f);
+            _equipmentText.enableAutoSizing = true;
+            _equipmentText.fontSizeMin = 12f;
+            _equipmentText.fontSizeMax = 22f;
+        }
+
+        /// <summary>刷新主动装备槽：有就绪充能显示「就绪」，冷却中显示剩余秒数并缩短填充条。</summary>
+        private void RefreshEquipment()
+        {
+            if (_game == null || _equipmentFill == null) return;
+            PlayerEquipment equipment = _game.Equipment;
+            if (equipment == null || equipment.Equipment == null)
+            {
+                _equipmentText.text = string.Empty;
+                _equipmentFill.rectTransform.anchorMax = new Vector2(0f, 1f);
+                return;
+            }
+
+            float fraction = equipment.CooldownFillFraction;
+            RectTransform fill = _equipmentFill.rectTransform;
+            fill.anchorMin = Vector2.zero;
+            fill.anchorMax = new Vector2(fraction, 1f);
+            fill.offsetMin = Vector2.zero;
+            fill.offsetMax = Vector2.zero;
+
+            int ready = equipment.ReadyCharges;
+            int max = equipment.MaxCharges;
+            string state = ready > 0
+                ? (max > 1 ? $"就绪 {ready}/{max}" : "就绪")
+                : $"{equipment.NextCooldownRemaining:0.0}秒";
+            string stars = equipment.Stars >= 2 ? $" {equipment.Stars}星" : string.Empty;
+            string text = $"[F] {equipment.Equipment.Title}{stars} · {state}";
+            if (_equipmentText.text != text) _equipmentText.text = text;
+        }
+
+        /// <summary>左下角生命条右侧的 2 格冲刺充能：亮 = 可用、暗 = 冷却中；冷却时右边显示剩余秒数。</summary>
+        private void BuildDashCharges(Transform root)
+        {
+            _dashChargeImages = new Image[PlayerController.DefaultMaxDashCharges];
+            for (int i = 0; i < _dashChargeImages.Length; i++)
+            {
+                Image slot = CreateImage(root, $"DashCharge{i + 1}", DashReadyColor);
+                slot.raycastTarget = false;
+                Place(slot.rectTransform, Vector2.zero, Vector2.zero, Vector2.zero,
+                    new Vector2(444f + i * 38f, 48f), new Vector2(30f, 30f));
+                _dashChargeImages[i] = slot;
+            }
+
+            _dashCooldownText = CreateText(root, "", 20f, TextAlignmentOptions.Left);
+            Place(_dashCooldownText.rectTransform, Vector2.zero, Vector2.zero, Vector2.zero,
+                new Vector2(444f + _dashChargeImages.Length * 38f + 6f, 50f), new Vector2(120f, 26f));
+        }
+
+        /// <summary>刷新冲刺充能格：可用亮色、冷却暗色；未满时显示下一层恢复秒数（用已有点阵字形"秒"）。</summary>
+        private void RefreshDashCharges()
+        {
+            if (_game == null || _dashChargeImages == null) return;
+
+            PlayerController controller = _game.PlayerController;
+            if (controller == null) return;
+
+            int max = controller.MaxDashCharges;
+            int charges = controller.DashCharges;
+            for (int i = 0; i < _dashChargeImages.Length; i++)
+            {
+                bool visible = i < max;
+                _dashChargeImages[i].gameObject.SetActive(visible);
+                if (!visible) continue;
+                _dashChargeImages[i].color = i < charges ? DashReadyColor : DashCoolingColor;
+            }
+
+            bool cooling = charges < max;
+            string text = cooling ? $"{controller.DashRechargeTimer:0.0}秒" : string.Empty;
+            if (_dashCooldownText.text != text) _dashCooldownText.text = text;
+        }
+
         private void BuildStatus(Transform root)
         {
             _waveText = CreateText(root, "准备", 34f, TextAlignmentOptions.Center);
@@ -661,6 +904,32 @@ namespace RogueTPS.UI
 
             _enemiesText = CreateText(root, "剩余敌人 0", 28f, TextAlignmentOptions.Center);
             Place(_enemiesText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -88f), new Vector2(500f, 40f));
+
+            _relicText = CreateText(root, "", 22f, TextAlignmentOptions.Right);
+            Place(_relicText.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-48f, -30f), new Vector2(460f, 36f));
+
+            _coinText = CreateText(root, "晶币 0", 24f, TextAlignmentOptions.Right);
+            _coinText.color = new Color(1f, 0.78f, 0.3f);
+            Place(_coinText.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-48f, -68f), new Vector2(360f, 34f));
+
+            _modifierText = CreateText(root, "", 20f, TextAlignmentOptions.Right);
+            _modifierText.color = new Color(0.86f, 0.7f, 1f);
+            Place(_modifierText.rectTransform, new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(1f, 1f), new Vector2(-48f, -102f), new Vector2(560f, 30f));
+
+            // 右下角弹药显示（C3）：弹匣余量 / 换弹状态。
+            _ammoText = CreateText(root, "", 26f, TextAlignmentOptions.Right);
+            Place(_ammoText.rectTransform, new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(1f, 0f), new Vector2(-48f, 48f), new Vector2(360f, 40f));
+
+            // 底部中央交互提示条（E 开箱 / 商店 / 裂隙门等）。
+            _interactPromptText = CreateText(root, "", 28f, TextAlignmentOptions.Center);
+            Place(_interactPromptText.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0f, 150f), new Vector2(1000f, 44f));
+            _interactPromptText.gameObject.SetActive(false);
+
+            // 顶部短提示（金币不足 / 解锁 / 奖励提示），独立于波次大横幅。
+            _toastText = CreateText(root, "", 30f, TextAlignmentOptions.Center);
+            _toastText.color = new Color(1f, 0.86f, 0.45f);
+            Place(_toastText.rectTransform, new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0f, -142f), new Vector2(1200f, 44f));
+            _toastText.gameObject.SetActive(false);
         }
 
         private void BuildCrosshair(Transform root)
@@ -702,19 +971,21 @@ namespace RogueTPS.UI
             Image dim = CreateImage(_upgradePanel.transform, "Dim", DimColor);
             Place(dim.rectTransform, Vector2.zero, Vector2.one, Center, Vector2.zero, Vector2.zero);
 
-            TextMeshProUGUI title = CreateText(_upgradePanel.transform, "选择一项增益", 56f, TextAlignmentOptions.Center);
-            Place(title.rectTransform, Center, Center, Center, new Vector2(0f, 312f), new Vector2(900f, 80f));
+            _upgradeTitle = CreateText(_upgradePanel.transform, "选择一项增益", 56f, TextAlignmentOptions.Center);
+            Place(_upgradeTitle.rectTransform, Center, Center, Center, new Vector2(0f, 312f), new Vector2(900f, 80f));
 
             _upgradeSubtitle = CreateText(_upgradePanel.transform, "", 26f, TextAlignmentOptions.Center);
             Place(_upgradeSubtitle.rectTransform, Center, Center, Center, new Vector2(0f, 250f), new Vector2(900f, 36f));
 
-            TextMeshProUGUI hint = CreateText(_upgradePanel.transform, "点击卡片，或按 1 / 2 / 3", 26f, TextAlignmentOptions.Center);
-            Place(hint.rectTransform, Center, Center, Center, new Vector2(0f, -270f), new Vector2(900f, 40f));
+            _upgradeHint = CreateText(_upgradePanel.transform, "点击卡片，或按 1 / 2 / 3 · Q 重掷 · 4 / 5 / 6 锁定卡位", 24f, TextAlignmentOptions.Center);
+            Place(_upgradeHint.rectTransform, Center, Center, Center, new Vector2(0f, -270f), new Vector2(1100f, 40f));
 
             _cardTitles = new TextMeshProUGUI[CardCount];
             _cardDescriptions = new TextMeshProUGUI[CardCount];
             _cardRarities = new TextMeshProUGUI[CardCount];
+            _cardLockTexts = new TextMeshProUGUI[CardCount];
             _cardImages = new Image[CardCount];
+            _cardRoots = new GameObject[CardCount];
             _cardPreviews = new RawImage[CardCount];
             _cardRigs = new WeaponPreviewRig[CardCount];
             for (int i = 0; i < CardCount; i++)
@@ -722,6 +993,7 @@ namespace RogueTPS.UI
                 var cardGo = new GameObject($"Card{i + 1}", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(Button));
                 cardGo.transform.SetParent(_upgradePanel.transform, false);
                 Place(cardGo.GetComponent<RectTransform>(), Center, Center, Center, new Vector2((i - 1) * 440f, 0f), new Vector2(400f, 430f));
+                _cardRoots[i] = cardGo;
 
                 var image = cardGo.GetComponent<Image>();
                 image.color = CardColor;
@@ -733,6 +1005,12 @@ namespace RogueTPS.UI
                 {
                     if (_game != null) _game.ChooseUpgrade(index);
                 });
+
+                TextMeshProUGUI lockText = CreateText(cardGo.transform, $"[{i + 4}] 锁定", 20f, TextAlignmentOptions.Left);
+                lockText.color = new Color(1f, 0.84f, 0.35f);
+                Place(lockText.rectTransform, new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(0f, 1f), new Vector2(14f, -10f), new Vector2(160f, 28f));
+                lockText.gameObject.SetActive(false);
+                _cardLockTexts[i] = lockText;
 
                 // 顶部预留 150 px 高的 3D 预览区（RawImage 贴预览相机的 RenderTexture）；无预览时透明清空。
                 var previewGo = new GameObject("Preview", typeof(RectTransform), typeof(CanvasRenderer), typeof(RawImage));
@@ -770,11 +1048,14 @@ namespace RogueTPS.UI
             _rerollButton.targetGraphic = rerollImage;
             _rerollButton.onClick.AddListener(() =>
             {
-                if (_game != null) _game.RerollUpgrades();
+                if (_game != null) _game.HandleRerollButton();
             });
 
             _rerollText = CreateText(rerollGo.transform, "", 28f, TextAlignmentOptions.Center);
             Place(_rerollText.rectTransform, Center, Center, Center, Vector2.zero, new Vector2(320f, 48f));
+            _rerollText.enableAutoSizing = true;
+            _rerollText.fontSizeMin = 16f;
+            _rerollText.fontSizeMax = 28f;
 
             _upgradePanel.SetActive(false);
         }

@@ -1,7 +1,9 @@
 using System.Collections.Generic;
+using RogueTPS.Combat;
 using RogueTPS.Fx;
 using RogueTPS.Game;
 using RogueTPS.Player;
+using RogueTPS.Progression;
 using UnityEngine;
 
 namespace RogueTPS.Enemies
@@ -56,6 +58,7 @@ namespace RogueTPS.Enemies
         private float _damage;
         private float _life;
         private bool _active;
+        private bool _targetDecoy;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetStatics()
@@ -86,21 +89,28 @@ namespace RogueTPS.Enemies
         /// <summary>在 position 朝 direction 发射一颗弹丸。池子用完时直接跳过，不影响玩法。</summary>
         public static void Spawn(Vector3 position, Vector3 direction, float speed, float damage, float lifetime)
         {
+            Spawn(position, direction, speed, damage, lifetime, false);
+        }
+
+        /// <summary>同上；targetDecoy = true 时只判定是否命中诱饵分身（远程怪被诱饵转火时用）。</summary>
+        public static void Spawn(Vector3 position, Vector3 direction, float speed, float damage, float lifetime, bool targetDecoy)
+        {
             if (direction.sqrMagnitude < 0.0001f) return;
 
             EnemyProjectile projectile = Rent();
             if (projectile == null) return;
 
-            projectile._velocity = direction.normalized * Mathf.Max(0.1f, speed);
+            projectile._velocity = direction.normalized * Mathf.Max(0.1f, speed) * Mathf.Max(0.1f, RunModifiers.EnemyProjectileSpeedMultiplier);
             projectile._damage = Mathf.Max(0f, damage);
             projectile._life = Mathf.Max(0.05f, lifetime);
             projectile._active = true;
+            projectile._targetDecoy = targetDecoy;
             ActiveCount++;
 
             Transform t = projectile.transform;
             t.position = position;
             t.rotation = Quaternion.identity;
-            t.localScale = Vector3.one * Size;
+            t.localScale = Vector3.one * Size * Mathf.Max(0.2f, RunModifiers.EnemyProjectileScaleMultiplier);
             projectile.gameObject.SetActive(true);
         }
 
@@ -160,14 +170,33 @@ namespace RogueTPS.Enemies
             if (distance < 0.0001f) return;
             Vector3 direction = step / distance;
 
+            // 重装壁垒「能量屏障」：线段穿过盾墙即被拦截。
+            if (EnergyBarrier.TryInterceptSegment(from, from + step, out _, out Vector3 barrierPoint))
+            {
+                ImpactFlash.Spawn(barrierPoint, 0.4f);
+                Release();
+                return;
+            }
+
             float wallDistance = Physics.Raycast(from, direction, out RaycastHit hit, distance, WorldMask, QueryTriggerInteraction.Ignore)
                 ? hit.distance
                 : float.MaxValue;
 
             GameDirector game = GameDirector.Instance;
+            if (_targetDecoy)
+            {
+                DecoyTarget decoy = DecoyTarget.Current;
+                if (decoy != null && decoy.IsActive && TryHitTarget(decoy.transform.position, from, direction, distance, wallDistance, out Vector3 decoyPoint))
+                {
+                    ImpactFlash.Spawn(decoyPoint, 0.35f);
+                    decoy.TakeDamage(_damage);
+                    Release();
+                    return;
+                }
+            }
             PlayerHealth playerHealth = game != null ? game.PlayerHealth : null;
             Transform player = game != null ? game.PlayerTransform : null;
-            if (playerHealth != null && player != null && !playerHealth.IsDead)
+            if (!_targetDecoy && playerHealth != null && player != null && !playerHealth.IsDead)
             {
                 // 玩家当成一根竖直的圆柱：看这一帧走过的线段上，离玩家中点最近的那个点是否落进柱子里。
                 Vector3 center = player.position + Vector3.up;
@@ -194,6 +223,17 @@ namespace RogueTPS.Enemies
             }
 
             transform.position = from + step;
+        }
+
+        /// <summary>弹丸这一帧走过的线段是否打进以 target 为原点的竖直圆柱（半径 / 半高与玩家判定一致）。</summary>
+        private static bool TryHitTarget(Vector3 target, Vector3 from, Vector3 direction, float distance, float wallDistance, out Vector3 point)
+        {
+            Vector3 center = target + Vector3.up;
+            float along = Mathf.Clamp(Vector3.Dot(center - from, direction), 0f, distance);
+            point = from + direction * along;
+            Vector3 offset = point - center;
+            float horizontal = Mathf.Sqrt(offset.x * offset.x + offset.z * offset.z);
+            return horizontal <= HitRadius && Mathf.Abs(offset.y) <= HitHalfHeight && along <= wallDistance;
         }
 
         private void Release()

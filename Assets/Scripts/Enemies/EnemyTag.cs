@@ -18,10 +18,14 @@ namespace RogueTPS.Enemies
         /// <summary>生成时所在的波次。</summary>
         public int Wave { get; private set; }
 
-        public void Initialize(EnemyKind kind, int wave)
+        /// <summary>是不是「血猎悬赏」额外刷出的悬赏蜂群（移速 ×1.1、金色标记、必掉血包）。</summary>
+        public bool IsBounty { get; private set; }
+
+        public void Initialize(EnemyKind kind, int wave, bool isBounty = false)
         {
             Kind = kind;
             Wave = wave;
+            IsBounty = isBounty;
         }
     }
 }

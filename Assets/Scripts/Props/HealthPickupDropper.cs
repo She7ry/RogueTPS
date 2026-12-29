@@ -21,6 +21,17 @@ namespace RogueTPS.Props
 
         private EnemyHealth _health;
         private bool _warnedMissingPrefab;
+        private bool _suppressed;
+        private bool _forceAlwaysDrop;
+
+        /// <summary>
+        /// 精英怪用：停用普通血包掉落与保底计数（改由独立「高纯度血包」发放，避免治疗叠加与挤占普通保底）。
+        /// 仍保留击杀统计 PropStats.EnemyKills。
+        /// </summary>
+        public void Suppress()
+        {
+            _suppressed = true;
+        }
 
         private void Awake()
         {
@@ -42,11 +53,15 @@ namespace RogueTPS.Props
         private void OnEnemyDied(EnemyHealth enemy)
         {
             PropStats.EnemyKills++;
+            if (_suppressed) return;
             PropStats.KillsSinceLastDrop++;
 
             int kills = PropStats.KillsSinceLastDrop;
             bool pity = HealthDropRule.IsGuaranteed(kills, guaranteedEveryKills);
-            if (!HealthDropRule.ShouldDrop(kills, dropChance, guaranteedEveryKills, Random.value)) return;
+            float effectiveChance = _forceAlwaysDrop
+                ? 1f
+                : Mathf.Clamp01(dropChance * RogueTPS.Progression.RunModifiers.HealthDropChanceMultiplier);
+            if (!HealthDropRule.ShouldDrop(kills, effectiveChance, guaranteedEveryKills, Random.value)) return;
             if (!SpawnPickup()) return; // 生成失败时不清零保底计数，下一次击杀继续尝试
 
             PropStats.KillsSinceLastDrop = 0;
@@ -57,6 +72,7 @@ namespace RogueTPS.Props
         /// <summary>这只敌人本次必掉血包（Boss 用：Boss 和普通敌人共用预制体，只能运行时覆盖这一只）。</summary>
         public void ForceAlwaysDrop()
         {
+            _forceAlwaysDrop = true;
             dropChance = 1f;
         }
 

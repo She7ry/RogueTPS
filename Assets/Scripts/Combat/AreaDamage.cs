@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using RogueTPS.Enemies;
 using UnityEngine;
 
 namespace RogueTPS.Combat
@@ -21,14 +22,14 @@ namespace RogueTPS.Combat
 
         /// <summary>按目标类型（敌人层 / 玩家层）施加范围伤害，返回命中的对象数。</summary>
         public static int Apply(Vector3 center, float radius, float damage, DamageTarget target,
-            IDamageable exclude = null, bool horizontalOnly = false)
+            IDamageable exclude = null, bool horizontalOnly = false, DamageSourceTag source = DamageSourceTag.Unknown)
         {
-            return Apply(center, radius, damage, (LayerMask)MaskFor(target), exclude, horizontalOnly);
+            return Apply(center, radius, damage, (LayerMask)MaskFor(target), exclude, horizontalOnly, source);
         }
 
         /// <summary>按显式层掩码施加范围伤害，返回命中的对象数。</summary>
         public static int Apply(Vector3 center, float radius, float damage, LayerMask layerMask,
-            IDamageable exclude = null, bool horizontalOnly = false)
+            IDamageable exclude = null, bool horizontalOnly = false, DamageSourceTag source = DamageSourceTag.Unknown)
         {
             if (damage <= 0f || radius <= 0f) return 0;
 
@@ -41,7 +42,15 @@ namespace RogueTPS.Combat
             foreach (IDamageable target in targets)
             {
                 if (target == null || target.IsDead) continue; // 结算过程中可能被前面的爆炸连锁炸死
-                target.TakeDamage(damage, PointOf(target, center));
+                Vector3 point = PointOf(target, center);
+                if (target is EnemyHealth enemy)
+                {
+                    enemy.TakeDamage(damage, point, source, false);
+                }
+                else
+                {
+                    target.TakeDamage(damage, point);
+                }
                 count++;
             }
             return count;
@@ -82,6 +91,9 @@ namespace RogueTPS.Combat
         {
             return target is Component component ? component.transform.position : fallback;
         }
+
+        /// <summary>敌人层掩码：调用方需要自己遍历命中目标（例如附加击退 / 减速）时用它做 Collect。</summary>
+        public static int EnemyLayerMask => MaskFor(DamageTarget.Enemies);
 
         private static int MaskFor(DamageTarget target)
         {

@@ -1,3 +1,4 @@
+using RogueTPS.Combat;
 using RogueTPS.Maps;
 using UnityEngine;
 
@@ -87,10 +88,11 @@ namespace RogueTPS.Enemies
                 Vector3 aimPoint = GetAimPoint(target, muzzle);
                 if (HasLineOfSight(eye, aimPoint))
                 {
-                    EnemyProjectile.Spawn(muzzle, aimPoint - muzzle, projectileSpeed, projectileDamage, projectileLifetime);
+                    bool targetDecoy = DecoyTarget.Current != null && target == DecoyTarget.Current.transform;
+                    EnemyProjectile.Spawn(muzzle, aimPoint - muzzle, projectileSpeed, projectileDamage, projectileLifetime, targetDecoy);
                     if (Visual != null) Visual.PlayShoot();
                     ShotsFired++;
-                    _cooldown = Mathf.Max(0.1f, fireInterval);
+                    _cooldown = Mathf.Max(0.1f, fireInterval) / (Motor != null ? Motor.AttackRateMultiplier : 1f);
                 }
             }
 

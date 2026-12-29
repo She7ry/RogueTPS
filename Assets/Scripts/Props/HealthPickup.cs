@@ -1,3 +1,4 @@
+using RogueTPS.Fx;
 using RogueTPS.Game;
 using RogueTPS.Player;
 using UnityEngine;
@@ -13,11 +14,42 @@ namespace RogueTPS.Props
     {
         [SerializeField] private float healAmount = 25f;
         [SerializeField] private float pickupRadius = 1.5f;
+        [SerializeField] private bool countStats = true;
 
         private Collider _collider;
         private PlayerHealth _fallbackPlayer;
         private float _searchTimer;
         private bool _collected;
+
+        /// <summary>
+        /// 生成独立奖励血包（精英掉落「高纯度血包」等）：不走 PropStats 普通血包统计，不占掉率保底。
+        /// 无美术资产依赖，运行时搭一个发光小球。
+        /// </summary>
+        public static HealthPickup SpawnBonus(Vector3 position, float healAmount)
+        {
+            GameObject go = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            go.name = "BonusHealthPickup";
+            go.transform.position = position + Vector3.up * 0.5f;
+            go.transform.localScale = Vector3.one * 0.38f;
+
+            Collider collider = go.GetComponent<Collider>();
+            if (collider != null) Destroy(collider);
+            MeshRenderer renderer = go.GetComponent<MeshRenderer>();
+            if (renderer != null) renderer.sharedMaterial = FxMaterials.Unlit(new Color(0.45f, 1f, 0.6f, 1f));
+
+            HealthPickup pickup = go.AddComponent<HealthPickup>();
+            pickup.healAmount = Mathf.Max(0f, healAmount);
+            pickup.countStats = false;
+            pickup.pickupRadius = 1.8f;
+            return pickup;
+        }
+
+        /// <summary>运行时覆盖血包回复量与是否计入 PropStats（预制体复用/特殊掉落用）。</summary>
+        public void Configure(float amount, bool countInStats)
+        {
+            healAmount = Mathf.Max(0f, amount);
+            countStats = countInStats;
+        }
 
         private void Awake()
         {
@@ -37,7 +69,7 @@ namespace RogueTPS.Props
 
             _collected = true;
             player.Heal(healAmount);
-            PropStats.HealthPickupsCollected++;
+            if (countStats) PropStats.HealthPickupsCollected++;
             Destroy(gameObject);
         }
 

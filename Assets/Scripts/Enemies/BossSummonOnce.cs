@@ -15,12 +15,23 @@ namespace RogueTPS.Enemies
     {
         [SerializeField] private EnemyKind summonKind = EnemyKind.Swarm;
         [SerializeField] private int summonCount = 3;
+        [SerializeField] private EnemyKind extraSummonKind = EnemyKind.Swarm;
+        [SerializeField] private int extraSummonCount = 0;
         [SerializeField] private float healthThreshold = 0.5f;
         [SerializeField] private float roarFlashDuration = 0.3f;
 
         private EnemyHealth _health;
         private CharacterVisual _visual;
         private bool _summoned;
+
+        /// <summary>按地图配置半血召唤组合（赤砂 Boss：2 蜂群 + 2 自爆怪等）。</summary>
+        public void Configure(EnemyKind primaryKind, int primaryCount, EnemyKind extraKind, int extraCount)
+        {
+            summonKind = primaryKind;
+            summonCount = Mathf.Max(0, primaryCount);
+            extraSummonKind = extraKind;
+            extraSummonCount = Mathf.Max(0, extraCount);
+        }
 
         /// <summary>是否已经召唤过。</summary>
         public bool HasSummoned => _summoned;
@@ -54,7 +65,11 @@ namespace RogueTPS.Enemies
             if (_visual != null) _visual.PlayFlash(roarFlashDuration);
 
             WaveSpawner spawner = ResolveSpawner();
-            if (spawner != null) spawner.SpawnReinforcements(summonKind, summonCount);
+            if (spawner != null)
+            {
+                if (summonCount > 0) spawner.SpawnReinforcements(summonKind, summonCount);
+                if (extraSummonCount > 0) spawner.SpawnReinforcements(extraSummonKind, extraSummonCount);
+            }
         }
 
         private static WaveSpawner ResolveSpawner()

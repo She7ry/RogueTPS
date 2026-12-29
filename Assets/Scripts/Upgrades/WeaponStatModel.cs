@@ -14,6 +14,9 @@ namespace RogueTPS.Upgrades
         /// <summary>无溅射武器获得溅射时的默认半径（高爆弹头 = 2.5 m）。</summary>
         public const float DefaultSplashRadius = 2.5f;
 
+        /// <summary>穿透链的基础伤害保留率（贯穿弹 +0.10 → 0.85）。</summary>
+        public const float BasePierceDamageRetention = 0.75f;
+
         private readonly Dictionary<WeaponType, WeaponModifiers> _exclusive = new Dictionary<WeaponType, WeaponModifiers>();
         private WeaponModifiers _exclusiveCurrent;
         private readonly WeaponModifiers _level = new WeaponModifiers();
@@ -123,8 +126,46 @@ namespace RogueTPS.Upgrades
         /// <summary>射程（≥ 0.5）。</summary>
         public float Range => Mathf.Max(0.5f, Scale(BaseRange, General.RangeAdd, ExclusiveRangeAdd, LevelRangeAdd));
 
-        /// <summary>散布（≥ 0）。</summary>
-        public float SpreadDegrees => Mathf.Max(0f, Scale(BaseSpread, General.SpreadAdd, ExclusiveSpreadAdd, LevelSpreadAdd));
+        /// <summary>散布（≥ 0）：比例层乘完后再加绝对度数（双管齐发 +1°/层）。</summary>
+        public float SpreadDegrees => Mathf.Max(0f,
+            Scale(BaseSpread, General.SpreadAdd, ExclusiveSpreadAdd, LevelSpreadAdd)
+            + General.SpreadDegreesAdd + ExclusiveSpreadDegreesAdd + LevelSpreadDegreesAdd);
+
+        /// <summary>每次开火的弹丸数加成（绝对，不含多重射击层数）：双管齐发 +2/层。</summary>
+        public int BonusPelletCount => General.PelletCountAdd + ExclusivePelletCountAdd + LevelPelletCountAdd;
+
+        /// <summary>近战挥击弧（度）：基础弧 + 绝对加成；非近战为 0。</summary>
+        public float MeleeArcDegrees
+        {
+            get
+            {
+                if (Base == null || !Base.IsMelee) return 0f;
+                return Mathf.Max(0f, Base.MeleeArcDegrees
+                    + General.MeleeArcDegreesAdd + ExclusiveMeleeArcDegreesAdd + LevelMeleeArcDegreesAdd);
+            }
+        }
+
+        /// <summary>一次开火最多命中几个目标：近战取命中上限加成，其余 = 基础上限 + 额外穿透数。</summary>
+        public int MaxHitTargets
+        {
+            get
+            {
+                if (Base == null) return 1;
+                if (Base.IsMelee)
+                {
+                    int meleeBonus = General.MeleeMaxHitTargetsAdd + ExclusiveMeleeMaxHitTargetsAdd + LevelMeleeMaxHitTargetsAdd;
+                    return Mathf.Max(1, Base.MaxHitTargets + meleeBonus);
+                }
+                int pierce = General.PierceCountAdd + ExclusivePierceCountAdd + LevelPierceCountAdd;
+                return Mathf.Max(1, Base.MaxHitTargets + pierce);
+            }
+        }
+
+        /// <summary>穿透链伤害保留率（0.05~1）：基础 0.75 + 绝对加成（贯穿弹 +0.10）。</summary>
+        public float PierceDamageRetention => Mathf.Clamp(
+            BasePierceDamageRetention
+            + General.PierceRetentionAdd + ExclusivePierceRetentionAdd + LevelPierceRetentionAdd,
+            0.05f, 1f);
 
         /// <summary>命中击退冲量（≥ 0）。</summary>
         public float KnockbackImpulse => Mathf.Max(0f, Scale(BaseKnockback, General.KnockbackAdd, ExclusiveKnockbackAdd, LevelKnockbackAdd));
@@ -203,6 +244,12 @@ namespace RogueTPS.Upgrades
         private float ExclusiveSplashRadiusAdd => _exclusiveCurrent != null ? _exclusiveCurrent.SplashRadiusAdd : 0f;
         private float ExclusiveSplashRatioAdd => _exclusiveCurrent != null ? _exclusiveCurrent.SplashRatioAdd : 0f;
         private int ExclusivePelletPerMultishotAdd => _exclusiveCurrent != null ? _exclusiveCurrent.PelletPerMultishotAdd : 0;
+        private int ExclusivePelletCountAdd => _exclusiveCurrent != null ? _exclusiveCurrent.PelletCountAdd : 0;
+        private float ExclusiveSpreadDegreesAdd => _exclusiveCurrent != null ? _exclusiveCurrent.SpreadDegreesAdd : 0f;
+        private float ExclusiveMeleeArcDegreesAdd => _exclusiveCurrent != null ? _exclusiveCurrent.MeleeArcDegreesAdd : 0f;
+        private int ExclusiveMeleeMaxHitTargetsAdd => _exclusiveCurrent != null ? _exclusiveCurrent.MeleeMaxHitTargetsAdd : 0;
+        private int ExclusivePierceCountAdd => _exclusiveCurrent != null ? _exclusiveCurrent.PierceCountAdd : 0;
+        private float ExclusivePierceRetentionAdd => _exclusiveCurrent != null ? _exclusiveCurrent.PierceRetentionAdd : 0f;
 
         private float LevelDamageAdd => _level.DamageAdd;
         private float LevelFireRateAdd => _level.FireRateAdd;
@@ -216,6 +263,12 @@ namespace RogueTPS.Upgrades
         private float LevelSplashRadiusAdd => _level.SplashRadiusAdd;
         private float LevelSplashRatioAdd => _level.SplashRatioAdd;
         private int LevelPelletPerMultishotAdd => _level.PelletPerMultishotAdd;
+        private int LevelPelletCountAdd => _level.PelletCountAdd;
+        private float LevelSpreadDegreesAdd => _level.SpreadDegreesAdd;
+        private float LevelMeleeArcDegreesAdd => _level.MeleeArcDegreesAdd;
+        private int LevelMeleeMaxHitTargetsAdd => _level.MeleeMaxHitTargetsAdd;
+        private int LevelPierceCountAdd => _level.PierceCountAdd;
+        private float LevelPierceRetentionAdd => _level.PierceRetentionAdd;
 
         private static float Scale(float baseValue, float generalAdd, float exclusiveAdd, float levelAdd)
         {

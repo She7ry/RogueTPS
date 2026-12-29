@@ -23,6 +23,31 @@ namespace RogueTPS.Hub
         private const float GunScale = 0.62f;
         private const float TopBeamY = 2.48f;
 
+        private readonly List<WeaponPreviewRig> _slots = new List<WeaponPreviewRig>();
+
+        /// <summary>本架有效展示枪槽（仅 HasModel 且 WeaponName 非空，保持 WeaponNames 创建顺序）。</summary>
+        public IReadOnlyList<WeaponPreviewRig> Slots => _slots;
+
+        private void Awake()
+        {
+            // Create 末尾才 AddComponent<HubArmory>，此刻全部 14 个预览枪模已实例化完毕，可直接收集。
+            WeaponPreviewRig[] rigs = GetComponentsInChildren<WeaponPreviewRig>(true);
+            for (int i = 0; i < rigs.Length; i++)
+            {
+                WeaponPreviewRig rig = rigs[i];
+                if (rig != null && rig.HasModel && !string.IsNullOrEmpty(rig.WeaponName))
+                {
+                    _slots.Add(rig);
+                }
+            }
+
+            int expected = Mathf.Min(CharacterVisual.WeaponNames.Count, RowCount * GunsPerRow);
+            if (_slots.Count < expected)
+            {
+                Debug.LogWarning($"[HubArmory] 有效展示枪位 {_slots.Count}/{expected}，Create 失败的预览槽已跳过。");
+            }
+        }
+
         /// <summary>在 parent 的 localPosition 处搭一个武器架；yawDegrees 是架子的正面朝向（本地 +Z 为正面）。</summary>
         public static HubArmory Create(Transform parent, Vector3 localPosition, float yawDegrees)
         {

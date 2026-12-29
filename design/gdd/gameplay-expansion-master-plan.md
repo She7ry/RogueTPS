@@ -1,14 +1,14 @@
 # RogueTPS 玩法扩充总体开发规划（RTPS-DESIGN-004）
 
 > - 文档编号：RTPS-DESIGN-004（接续 RTPS-DESIGN-002 武器与 Buff、RTPS-DESIGN-003 多地图进程）
-> - 版本：v1.0（总体规划定稿，单项详细数值与接口在立项冲刺前再按 SOP 做规格细化）
+> - 版本：v1.3（23 项待办全部代码完成，待编辑器验收）
 > - 编写日期：2026-12-24
-> - 代码基线：HEAD `8a2d67e`（冲刺 4 收尾：武器 UI 与选图面板字形）
+> - 最后更新：2026-12-28（全量补齐冲刺）
+> - 代码基线：HEAD `07b1fd5` 及之后的工作区实现
 > - 存放位置说明：按项目既有惯例放在 `design/gdd/`（纯设计文档目录）。**不要放进 `Assets/Data`**——该目录用于 ScriptableObject 等 Unity 资产，放 `.md` 会进入 Unity 导入与打包管线。
 > - 关联文档：
 >   - `design/gdd/weapon-class-and-buff-spec.md`（RTPS-DESIGN-002：6 类武器、通用/专有 Buff 四层数值模型）
 >   - `design/gdd/map-progression-and-pilot-map.md`（RTPS-DESIGN-003：多地图推进、光柱入口、跨图保留规则）
->   - `docs/architecture/s4-grove-swarm-brief.md`（冲刺 4：营地、天赋树、林地迷宫、改装等级、17 张新构筑卡及集成修正记录）
 
 ## 0. 本文档怎么用（进度跟踪约定）
 
@@ -16,8 +16,8 @@
 
 1. **状态字段**：每项玩法在详细章节头部和「三、玩法进度总表」里都有 `状态` 一栏，取值固定为：
    `未开始` → `规格细化`（正在写该冲刺 GDD / 接口契约）→ `开发中` → `待验收`（代码完成、离线编译过，待编辑器试玩验证）→ `已完成`（编辑器试玩与验收断言通过）。
-2. **立项规则**：每次从路线图中挑一个或几个同梯队模块组成新冲刺时，先读对应条目的「前置依赖」「工程落点」「验收断言」，把该冲刺涉及的契约写进 `docs/architecture/sprintN-*-plan.md`（沿用现有冲刺计划格式），再把总表与条目状态改为 `开发中`。
-3. **数值口径**：本文所有数值均为**建议初稿值**，正式写代码前必须在冲刺计划里按第九节「数值与平衡锚点」复核 DPS / TTK，并在验收记录里写明实际采用值。若实现偏离本文契约，在冲刺简报末尾追加「集成修正记录」（沿用冲刺 4 惯例），并回写本文对应条目。
+2. **立项规则**：每次从路线图中挑一个或几个同梯队模块组成新冲刺时，先读对应条目的「前置依赖」「工程落点」「验收断言」，再把总表与条目状态改为 `开发中`。
+3. **数值口径**：本文所有数值均为**建议初稿值**，正式写代码前必须按第九节「数值与平衡锚点」复核 DPS / TTK，并在验收记录里写明实际采用值。若实现偏离本文契约，回写本文对应条目。
 4. **编译与编辑器纪律**：离线编译 0 error 是每次提交/交付的硬门槛；编辑器内验证、资产导入、场景接线由主理人或其指定的 Leader 统一执行（详见第九节 9.3）。
 
 ---
@@ -35,7 +35,7 @@
 
 **五条总设计原则（所有新玩法都必须遵守）**：
 
-- **先地基后上层**：冲刺（C1）与主动装备槽（B5）是弹幕、Boss 技能、新敌人、身法流的前置，不后置。
+- **先地基后上层**：冲刺与主动装备槽是弹幕、Boss 技能、新敌人、身法流的前置，不后置。
 - **优先机制与联动，而非纯数值加卡**：新增卡牌尽量带条件、触发或动作变化，并挂到统一事件/钩子上，避免互相直接覆写字段。
 - **所有持续/触发伤害随武器成长**：手雷、元素 DoT、反应、反伤、召唤物等一律按「当前武器伤害或 DPS 的百分比」结算，不用固定值（现有「荆棘固定 15 点」是反面教材）。
 - **跨图与切场景状态一律走 `RunState`**：本项目切图、回营地、挑战房进出均依赖场景重载 + `RunState` 恢复，新增局内状态不得只存在内存组件字段里。
@@ -45,34 +45,35 @@
 
 ## 二、现状体检与代码基线（截至 `8a2d67e`，已逐项核实代码）
 
-### 2.1 当前已实现内容
+### 2.1 当前实现快照
 
 | 维度 | 现状 |
 |---|---|
-| 场景与流程 | `Hub.scene`（营地，BuildSettings 第 0 位）↔ `Arena.scene`（唯一战斗场景，内部分别构建 3 张地图）。默认死亡后按 R 回营地（`returnToHubOnDeath = true`）。 |
-| 地图 | 地图 1 冰封科研站（竞技场，代码默认 `null` 槽）、地图 2 赤砂废墟（竞技场，`Map_02_RedRuins`）、地图 3 幽影林苑（宽走廊林地迷宫 `Map_03_Grove` + Boss 房荆棘门 `BossRoomGate` + 小地图迷雾标记）。每图 5 波，第 5 波 Boss；非末位图 Boss 后先三选一，再开中心广场光柱（1.0s 升起动画，水平距离 ≤ 2.5 m 触发，`GameDirector.OpenExit/EnterExit`）；末位图 Boss 后进入无尽尾段。营地按 `M` 打开 `HubMapPanel` 可选任一张图作为本局起点。 |
-| 玩家操作 | `WASD` 移动（基础 6.5 m/s）、`Space` 单跳（1.5 m 高，重力 -24）、`鼠标左键` 射击（准星固定屏幕中心，子弹从枪口飞向屏幕中心射线命中点，角色朝准星瞄准点转身）。**无冲刺、无右键 ADS、无弹匣换弹、无主动技能**。活着时 `R` 键空闲（仅 Dead 阶段响应重开）。 |
+| 场景与流程 | `Hub.scene`（营地，BuildSettings 第 0 位）↔ `Arena.scene`（唯一战斗场景，内建 3 张地图）；默认死亡按 `R` 回营地（`returnToHubOnDeath = true`）。 |
+| 地图 | 地图 1 冰封科研站（竞技场，代码默认 `null` 槽）、地图 2 赤砂废墟（`Map_02_RedRuins`）、地图 3 幽影林苑（宽走廊林地迷宫 `Map_03_Grove` + Boss 房荆棘门 `BossRoomGate` + 小地图迷雾标记）。每图 5 波、第 5 波 Boss；非末位图 Boss 后先三选一，再开中心广场光柱（1.0s 升起动画，水平距离 ≤ 2.5 m 触发，`GameDirector.OpenExit/EnterExit`）；末位图 Boss 后进入无尽尾段。营地按 `M` 开 `HubMapPanel` 可选任一张图作为本局起点。 |
+| 玩家操作 | `WASD` 移动（6.5 m/s）、`Space` 单跳（1.5 m 高，重力 -24）、`左键` 射击（准星固定屏幕中心，子弹从枪口飞向屏幕中心射线命中点，角色朝准星瞄准点转身）。**无冲刺、无右键 ADS、无弹匣换弹、无主动技能**；活着时 `R` 空闲（仅 Dead 阶段响应重开）。 |
 | 武器 | 14 把枪分 6 类（`WeaponType`）：步枪 AK/SMG、手枪 Pistol/Revolver_Small/Revolver、霰弹 Shotgun/ShortCannon、近战 Knife_1/Knife_2/Shovel、狙击 Sniper/Sniper_2、爆炸 GrenadeLauncher/RocketLauncher。支持弹丸数、散布、溅射半径/比例、穿透数、近战命中数、击退。身上有且只有 1 把枪，选武器卡直接 `ApplyBase` 替换。 |
-| 构筑卡池 | `UpgradeCatalog.BuildAll()` 当前共 **26 张 Buff 卡 + 14 张武器卡 + 14 张改装卡 = 54 张**。26 张 Buff 卡：9 张冲刺 1 基础/条件卡 + 17 张冲刺 4 新卡（含 `Requires` 前置卡与 `SecondaryEffect/SecondaryValue` 组合卡）。**这 26 张全部是 `Scope = General`（通用卡），专有卡 0 张。** 稀有度 Common/Rare/Epic（权重 60/30/10，Epic 可被天赋加权）。重掷每局默认 3 次（`rerollsPerRun = 3`），**目前只能鼠标点「重掷」按钮**，无键盘快捷键。 |
-| 改装与发牌 | 武器改装 Mk.I~V（`MaxWeaponLevel = 5`，每级 `DamageAdd = 0.12`、`FireRateAdd = 0.06` 的 `WeaponModifiers` 乘区，外观有 `WeaponTierVisual` 变化）。`weaponCardChance = 0.3`：30% 概率该批含恰好 1 张武器类卡（其中改装 : 换枪 = 3 : 1），否则 3 张全 Buff；专有卡同稀有度权重 ×2。 |
-| 敌人与 Boss | 5 种 `EnemyKind`：Swarm 蜂群、Heavy 重装、Ranged 远程、Bomber 自爆、Boss。3 张地图的波次构成同构（第 1~4 波依次引入蜂群→重装→远程+自爆，第 5 波 Boss + 少量护卫）。近战是贴身距离判定 `PlayerHealth.TakeDamage(attackDamage)`；远程发 `EnemyProjectile`；自爆范围伤害。Boss 仅有近战追击 + 地图 2/3 挂 `BossSummonOnce`（血量首次 ≤ 50% 白闪咆哮并 `SpawnReinforcements(Swarm, 3)`，仅一次），地图 1 Boss 无召唤。`EnemyAffix` 未实现。 |
-| 掉落与场景物 | 血包 `HealthPickup`（掉率 0.20，8 杀保底，Boss 必掉，回 25 HP）、爆炸桶 `ExplosiveBarrel`（场景由 `ArenaBuilder` 生成）。无局内货币、无宝箱、无商店、无地上武器掉落。 |
-| 局外成长与营地 | 天赋树 `TalentTree`（3 分支 15 节点，共 **26 个 rank**，`Spend` 每升 1 级固定扣 **1 点**，`AwardRun` 仅在一局死亡 `OnPlayerDied` 时调用：`mapsReached × 2（+大赢家） + wave / 5` 点）。`PlayerPrefs` 键 `roguetps.talents.v1` 存 JSON。营地 `HubDirector` 有营门 `HubGate`（按 E 进第 1 图）、`HubArmory` 武器架（14 把枪纯展示自转，**不可交互**）、天赋祭坛（Tab 开 `TalentTreePanel`）、`HubMapPanel`（按 M 选起点图）。 |
+| 构筑卡池 | `UpgradeCatalog.BuildAll()` 共 **26 张 Buff 卡 + 14 张武器卡 + 14 张改装卡 = 54 张**。26 张 Buff 全为 `Scope = General`（9 张冲刺 1 基础/条件卡 + 17 张冲刺 4 新卡，含 `Requires` 前置卡与 `SecondaryEffect/SecondaryValue` 组合卡），**专有卡 0 张**。稀有度 Common/Rare/Epic 权重 60/30/10（Epic 可被天赋加权）。重掷每局默认 3 次（`rerollsPerRun = 3`），**目前只能鼠标点「重掷」按钮，无键盘快捷键**。 |
+| 改装与发牌 | 武器改装 Mk.I~V（`MaxWeaponLevel = 5`，每级 `DamageAdd = 0.12`、`FireRateAdd = 0.06` 的 `WeaponModifiers` 乘区，外观有 `WeaponTierVisual` 变化）。`weaponCardChance = 0.3`：30% 概率该批含恰好 1 张武器类卡（改装 : 换枪 = 3 : 1），否则 3 张全 Buff；专有卡同稀有度权重 ×2。 |
+| 敌人与 Boss | 5 种 `EnemyKind`：Swarm 蜂群、Heavy 重装、Ranged 远程、Bomber 自爆、Boss。3 图波次构成同构（第 1~4 波依次引入蜂群→重装→远程+自爆，第 5 波 Boss + 少量护卫）。近战为贴身距离判定 `PlayerHealth.TakeDamage(attackDamage)`；远程发 `EnemyProjectile`；自爆为范围伤害。Boss 仅近战追击 + 地图 2/3 挂 `BossSummonOnce`（血量首次 ≤ 50% 白闪咆哮并 `SpawnReinforcements(Swarm, 3)`，仅一次），地图 1 Boss 无召唤；`EnemyAffix` 未实现。 |
+| 掉落与场景物 | 血包 `HealthPickup`（掉率 0.20，8 杀保底，Boss 必掉，回 25 HP）、爆炸桶 `ExplosiveBarrel`（`ArenaBuilder` 生成）。无局内货币、无宝箱、无商店、无地上武器掉落。 |
+| 局外成长与营地 | 天赋树 `TalentTree`（3 分支 15 节点，共 **26 个 rank**，`Spend` 每级固定扣 **1 点**，`AwardRun` 仅在 `OnPlayerDied` 调用：`mapsReached × 2（+大赢家） + wave / 5` 点），`PlayerPrefs` 键 `roguetps.talents.v1` 存 JSON。营地 `HubDirector` 有营门 `HubGate`（`E` 进第 1 图）、`HubArmory` 武器架（14 把枪纯展示自转，**不可交互**）、天赋祭坛（`Tab` 开 `TalentTreePanel`）、`HubMapPanel`（`M` 选起点图）。 |
 
 ### 2.2 六个关键缺口与代码证据
 
 | # | 缺口 | 代码证据与影响 |
 |---|---|---|
-| 1 | **专有 Buff 框架齐全，但卡池 0 张专有卡** | `WeaponStatModel.AddExclusive/HasExclusive`、`PlayerWeapon.AddExclusiveModifier`（换枪休眠/恢复）、`OfferFilter` 未持该类枪时过滤专有卡、`HudController` 专有标签/类别色/休眠图标（约 L369~414、L593）、`UpgradeCatalog` 专有权重 ×2（L324）全部已实现；但 `UpgradeCatalog.BuildAll()`（L335~400）没有任何 `UpgradeDefinition.Exclusive(...)` 或 `scope: UpgradeScope.Exclusive` 调用。`PlayerWeapon.cs:54` 与 `:146` 仍留有「冲刺 2 的贯穿弹/持续压制卡到来时」注释，说明冲刺 2 的机制专有卡被跳过未入池。爆炸类（2 把发射器）也无专有卡。 |
-| 2 | **动作维度单薄，跳跃缺乏玩法回报** | `GameInput` 只有移动/视角/左键火/跳/1-3 选卡/R 重开/M/N 调试跳图/E 交互/数字键/Tab 天赋。无冲刺、无右键输入、无技能键。`PlayerController` 仅单跳（`jumpHeight = 1.5f`），而所有地图地面基本为平地、高处无奖励，跳跃主要用于躲贴身近战。 |
-| 3 | **敌人战术分工少，Boss 无主动技能，词缀未做** | 见 2.1「敌人与 Boss」。GDD-002 第七节的「裂地冲撞、召唤蜂群循环、迅捷/装甲/分裂/易爆词缀」均未落地。敌人血量随波次增长（地图 2 重装第 5 波 280、Boss 2600），但行为变化少。 |
-| 4 | **构筑缺乏化学反应，双持/双修难以成立** | 26 张 Buff 全通用，多为线性加数值；玩家身上同时只持 1 把枪，换枪即替换旧枪，因此即使底层有“专有换枪休眠”，实战也很难主副手轮换。改装 Mk 等级只加伤害/射速。无超频形态改造、无元素异常、无羁绊/进化配方、无诅咒权衡卡。 |
+| 1 | **专有 Buff 框架齐全，但卡池 0 张专有卡** | `WeaponStatModel.AddExclusive/HasExclusive`、`PlayerWeapon.AddExclusiveModifier`（换枪休眠/恢复）、`OfferFilter` 未持该类枪时过滤专有卡、`HudController` 专有标签/类别色/休眠图标（约 L369~414、L593）、`UpgradeCatalog` 专有权重 ×2（L324）均已实现；但 `UpgradeCatalog.BuildAll()`（L335~400）无任何 `UpgradeDefinition.Exclusive(...)` 或 `scope: UpgradeScope.Exclusive` 调用。`PlayerWeapon.cs:54` 与 `:146` 仍留有「冲刺 2 的贯穿弹/持续压制卡到来时」注释（相关机制专有卡被跳过未入池）；爆炸类（2 把发射器）也无专有卡。 |
+| 2 | **动作维度单薄，跳跃缺乏玩法回报** | `GameInput` 仅移动/视角/左键/跳/1-3 选卡/R 重开/M/N 调试跳图/E 交互/数字键/Tab 天赋；无冲刺、无右键输入、无技能键。`PlayerController` 仅单跳（`jumpHeight = 1.5f`），而地图地面基本为平地、高处无奖励，跳跃主要用于躲贴身近战。 |
+| 3 | **敌人战术分工少，Boss 无主动技能，词缀未做** | 见 2.1「敌人与 Boss」；GDD-002 第七节的「裂地冲撞、召唤蜂群循环、迅捷/装甲/分裂/易爆词缀」均未落地。敌人血量随波次增长（地图 2 重装第 5 波 280、Boss 2600）但行为变化少。 |
+| 4 | **构筑缺乏化学反应，双持/双修难以成立** | 26 张 Buff 全通用且多为线性数值；玩家同时只持 1 枪，换枪即替换旧枪，即使底层有“专有换枪休眠”，实战也难主副手轮换。改装 Mk 等级只加伤害/射速。无超频、无元素异常、无羁绊/进化配方、无诅咒权衡卡。 |
 | 5 | **局内零经济零交互，分支与无尽单调** | `WaveTable.GetRow`（L55~80）超出最后一行后只克隆最后一行并按 `(wave - last.wave) * endlessSwarmPerWave` 给蜂群加数量（默认每波 +2），其他怪数量不变；成长仅靠 `healthPerWave` 线性加血与体型系数。玩家构筑近似乘积增长，无尽很快变成纯割草或极端数值对撞。`HubArmory` 纯模型展示。 |
-| 6 | **局外天赋极浅、无解锁目标，且有撤退结算缺口** | 26 rank 共需 26 点，全为数值或单点开初始枪/权重（无新武器/新卡解锁），熟练后约 4～6 局全部点满，之后 `AwardRun` 给的天赋点花不出去。且 `AwardRun` 仅在 `OnPlayerDied` 调用，中途主动退出/关游戏不会结算本局已获得的天赋点。 |
+| 6 | **局外天赋极浅、无解锁目标，且有撤退结算缺口** | 26 rank 共需 26 点，全为数值或单点开初始枪/权重（无新武器/新卡解锁），熟练后约 4～6 局点满，之后 `AwardRun` 给的天赋点花不出去。且 `AwardRun` 仅在 `OnPlayerDied` 调用，中途主动退出/关游戏不会结算本局已获得的天赋点。 |
 
 > **平衡提醒（贯穿全文）**：`UpgradeEffect.Thorns` 当前实现为固定数值反伤（卡面「15 点」），后期对 200+ HP 重装、2600 HP Boss 收益趋近于零。后续所有新触发型伤害默认绑定 `PlayerWeapon.EffectiveDamage`（或 `Stats.Damage`）的百分比，或提供独立等级/稀有度缩放乘区；如保留固定基础值，需附带随地图/波次或武器伤害的成长项。
 
 ### 2.3 已核实的可复用公开接口速查表（写代码前先看这里）
+
 
 以下签名均在当前代码中直接核实，优先复用这些钩子，**尽量少改 `PlayerWeapon.Fire` 核心循环**：
 
@@ -91,85 +92,75 @@
 | `GameDirector` | `Phase CurrentPhase`（现有枚举值：`Intro / Fighting / Upgrade / Dead / ExitOpen（光柱已开待进入） / Transition（切图淡出中）`；E2-0 拟新增 `Breather`）、`Wave`、`MapIndex`、`MapCount`、`IsLastMap`、`EnemiesRemaining`、`CurrentWeaponName`、`WeaponLevel` | 流程状态查询；所有新输入判断前先检查 `GameInput.GameplayEnabled` 与 `CurrentPhase`。 |
 | `GameDirector` | `ChooseUpgrade(int)`、`RerollUpgrades()`、`ForceOfferForTest(IReadOnlyList<UpgradeDefinition>)`、`ApplyWeapon(WeaponDefinition)`、`GrantWeaponLevels(int)`、`AddRerolls(int)`、`GetStacks(UpgradeDefinition)`、`AcquiredBuffs` | 选卡/重掷/指定发牌测试/换枪/改装等级操作。`ForceOfferForTest` 是自动化验证新卡入池与发牌过滤的利器。 |
 | `GameDirector` | `CaptureTo(RunState)`（L864）/ `RestoreFrom(RunState)`（L907）、`OpenExit()`（L979）、`EnterExit()`（L1008）、`JumpToMapForDebug(int)`（L1048） | 跨图快照与恢复、光柱开启/进入、调试跳图入口。新增跨图字段必须同步加进 `CaptureTo` 与 `RestoreFrom`。 |
-| `RunState` | `Create()` / `Reset()`；字段：`MapIndex, WeaponName, General, Exclusive, BuffOrder, Stacks, MaxHealth, Health, MoveSpeed, Rerolls, LowHealthDamageBonus, KillFrenzyBonus, WeaponLevels, ConditionalState, TalentsApplied, MaxShield, Shield, ShieldRegenPerSecond, ShieldRegenDelay, Armor, ThornsDamage` | `DontDestroyOnLoad` 单例。**关键约束**：`BuffOrder` 与 `Stacks` 用 `UpgradeDefinition` **对象引用**做 key（依赖 `UpgradeCatalog.All` 里的静态单例实例，不随场景销毁）。因此所有新卡（专有卡、进化卡、诅咒卡、角色专属卡）**必须先创建为 `UpgradeCatalog` 静态持有的稳定实例并注册进目录**，绝不能在运行中每次 `new` 临时实例塞进卡池，否则切图后字典引用对不上、层数与 Buff 丢失！ |
-| `GameInput` | `GameplayEnabled`、`OverrideEnabled` 与 `Override*` 系列、`ClearOverride()`、`[RuntimeInitializeOnLoadMethod] ResetStatics()` | 旧版 Input Manager。**新增任何按键读取方法时，必须同步添加对应 `OverrideXxx` 属性、在 `ClearOverride()` 里重置、保持「读一次即清」的按键沿语义**（参考 `ReadInteractPressed` 实现），否则自动化测试无法注入输入或会出现按住连触发 bug。 |
-| 代码内 UI | `TalentTreePanel`、`HubMapPanel`、`HudController` | HUD 全部纯代码 UGUI（1920×1080 `ScaleWithScreenSize` Canvas）。中文用 TMP LiberationSans + NotoSansSC 回退；**Tuanjie 1.11.3 下禁止 `Resources.GetBuiltinResource` 查 `"Knob"` 等内置精灵（会报错）**；面板开关时处理 `Cursor.lockState`、`GameInput.GameplayEnabled` 与 `timeScale`。 |
+| `RunState` | `Create()` / `Reset()`；字段：`MapIndex, WeaponName, General, Exclusive, BuffOrder, Stacks, MaxHealth, Health, MoveSpeed, Rerolls, LowHealthDamageBonus, KillFrenzyBonus, WeaponLevels, ConditionalState, TalentsApplied, MaxShield, Shield, ShieldRegenPerSecond, ShieldRegenDelay, Armor, ThornsDamage` | `DontDestroyOnLoad` 单例。**关键约束**：`BuffOrder`/`Stacks` 以 `UpgradeDefinition` **对象引用**为 key（依赖 `UpgradeCatalog.All` 静态单例，不随场景销毁）；所有新卡（专有/进化/诅咒/角色专属）**必须先注册为 `UpgradeCatalog` 静态持有的稳定实例**，禁止运行时 `new` 临时实例塞进卡池，否则切图后引用对不上、层数与 Buff 丢失（详见 9.3）。 |
+| `GameInput` | `GameplayEnabled`、`OverrideEnabled` 与 `Override*` 系列、`ClearOverride()`、`[RuntimeInitializeOnLoadMethod] ResetStatics()` | 旧版 Input Manager。**新增按键读取方法时，必须同步添加对应 `OverrideXxx` 属性、在 `ClearOverride()` 里重置、保持「读一次即清」按键沿语义**（参考 `ReadInteractPressed`），否则自动化测试无法注入输入或出现按住连触发 bug（详见 9.4）。 |
+| 代码内 UI | `TalentTreePanel`、`HubMapPanel`、`HudController` | HUD 全为纯代码 UGUI（1920×1080 `ScaleWithScreenSize` Canvas）；**Tuanjie 1.11.3 禁止用 `Resources.GetBuiltinResource` 查 `"Knob"` 等内置精灵（会报错）**；字体见 9.1；面板开关时处理 `Cursor.lockState`、`GameInput.GameplayEnabled` 与 `timeScale`。 |
 
 ---
 
-## 三、玩法进度总表（6 大类，共 28 项）
+## 三、玩法进度总表（6 大类，共 23 项）
 
-> 每次立项或完成验收后更新本表「状态」列与详细条目头部状态。成本估算：S = 小（约 1～2 天量级代码），M = 中（约 3～5 天量级），L = 大（需较多新资产/复杂 UI/战斗系统重构）。编号为本规划稳定编号，后续沟通与 commit message 可直接引用（如 `feat(C1): 冲刺闪避`）。
+> 每次立项或完成验收后更新本表「状态」列与详细条目头部状态。成本估算：S = 小（约 1～2 天量级代码），M = 中（约 3～5 天量级），L = 大（需较多新资产/复杂 UI/战斗系统重构）。编号为本规划稳定编号，后续沟通与 commit message 可直接引用（如 `feat(B1): 元素异常`）。
 
 | 编号 | 玩法名称 | 借鉴来源 | 梯队 | 成本 | 前置依赖 | 状态 |
 |---|---|---|---|---|---|---|
-| A1 | 专有 Buff 卡补齐入池（含爆炸专有扩充） | GDD-002 欠账 + 枪火铭刻 | 第 1 梯队 | S～M | 无 | 未开始 |
-| A2 | 重掷键盘快捷键 + 卡池流派软定向 | 射击肉鸽发牌手感 / Dead Cells 软加权 | 第 1 梯队 | S | 无 | 未开始 |
-| A3 | 营地武器架交互 + 靶场试枪 | 枪火工坊 / 枪匠试枪场 | 第 1 梯队 | S～M | 无 | 未开始 |
-| B1 | 元素异常与双元素反应 | 枪火重生三元素（火/毒/雷改火/冰/雷） | 第 2 梯队 | M | A2（可选同批） | 未开始 |
-| B2 | 双武器槽 + 快速切枪 + 双子共鸣 | 枪火双子铭文 / 双武器切换 | 第 3 梯队 | M | A1（专有休眠价值放大） | 未开始 |
-| B3 | 双卡进化 / 流派配方合成 | 吸血鬼超武 / Ball x Pit 进化 / Hades 双重祝福 | 第 2 梯队 | M | 前置卡与机制卡已入池（建议 A1 后） | 未开始 |
-| B4 | 灵佑式「核心异能」开局三选一 | 枪火重生灵佑 | 第 2 梯队 | S～M | C1（部分灵佑选项用到冲刺时做兼容） | 未开始 |
-| B5 | 主动技能 / 装备槽 | RoR2 Equipment / 枪火主动技 | 第 1 梯队 | M | 无（键位按第九节表） | 未开始 |
-| B6 | 召唤与炮台流派 | 幸存者召唤流 / 械灵构筑 | 第 3～4 梯队 | M | B5（炮台实现可复用） | 未开始 |
-| C1 | 冲刺闪避 + 冲刺构筑流 | RoR2 / Returnal / Roboquest / Deadlink | 第 1 梯队 | S～M | 无 | 未开始 |
-| C2 | 右键精瞄（ADS）+ 弱点爆头 | TPS 射击基本功 | 第 3 梯队 | S～M | 无（键位冲突见第九节） | 未开始 |
-| C3 | 弹匣与换弹机制（可选深化） | 传统射击弹匣构筑 | 第 4 梯队（评审后定） | M | 无（键位 R 与重开按 Phase 隔离） | 未开始（待评审） |
-| C4 | 武器「超频改造」三选一 | 哈迪斯之锤 / DRG: Survivor 超频 | 第 4 梯队 | M～L | Mk 改装系统（已存在） | 未开始 |
-| D1 | 精英词缀系统落地（含光环/护盾） | 枪火精英 / RoR2 精英 + GDD-002 第七节 | 第 2 梯队 | M | 无 | 未开始 |
-| D2 | 新战术敌人角色（盾卫/狙击红线/冲锋） | 射击肉鸽敌人职能分工 | 第 4 梯队 | M | C1（玩家有冲刺后体验最佳） | 未开始 |
-| D3 | Boss 多技能轮盘 + 阶段狂暴 | 哈迪斯 / Returnal / 枪火 Boss | 第 2 梯队 | M～L | **强烈依赖 C1**（弹幕/冲撞需冲刺躲） | 未开始 |
-| D4 | 波次目标多样化（占点/生存/斩首） | RoR2 传送门充能 / 战术目标 | 第 4 梯队 | M | D1（斩首波配精英最佳） | 未开始 |
-| E1 | 局内货币「晶币」+ 磁吸拾取 | 枪火铜钱 / RoR2 金币 | 第 3 梯队 | S | 无 | 未开始 |
-| E2 | 场景宝箱 + 行脚商 + 工匠洗练 | 枪火行脚商/工匠 / RoR2 打印机/拆解器 | 第 3 梯队 | M | E1（晶币）+ 较深的奖励池 | 未开始 |
-| E3 | 分支光柱二选一 + 门上奖励预告 | 哈迪斯路线 DAG / 枪火路线 | 第 3 梯队 | M | 无（建议 E1/E2 奖励池就位后做） | 未开始 |
-| E4 | 藏宝室特殊挑战房（4 种规则） | 枪火藏宝室 / Dead Cells 限时门/诅咒箱 | 第 3 梯队 | M | E1、B3 或高阶奖励作为房奖 | 未开始 |
-| E5 | 环境交互与隐藏要素（元素桶/裂缝墙/弹跳垫） | 场景机关 / 隐藏房探索 | 第 3 梯队 | S～M | B1（冰桶冻结若走元素系统）或独立减速 | 未开始 |
-| F1 | 横向解锁池（武器/卡牌/装备成就解锁） | RoR2 挑战解锁 / Dead Cells 图纸 | 第 4 梯队 | M | 有足量可解锁内容池（B/C 扩充后） | 未开始 |
-| F2 | 惩罚契约 Heat + 神器/规则变体试炼 | 哈迪斯 Heat / RoR2 神器 / 枪火每日试炼 | 第 4 梯队 | M | 多项基础模块（词条按模块逐步解锁） | 未开始 |
-| F3 | 诅咒卡 / 月相卡（高风险高回报） | RoR2 月球物品 / 枪火诅咒秘卷 / Hades 混沌 | 第 4 梯队（F2 后或同批） | S～M | 洗练回收通道（E2）体验更佳 | 未开始 |
-| F4 | 多角色 / 战术原型 + 专属觉醒池 | 枪火英雄 / RoR2 幸存者 / Ball x Pit 角色 | 第 4 梯队 | M～L | B5 主动技能、A1/B 扩充卡池 | 未开始 |
-| F5 | 无尽回廊深化（词条轮替/多 Boss/里程碑） | RoR2 无尽/模拟器 / 枪火无尽 | 第 4 梯队 | S～M | D1 词缀、D3 多 Boss 技能组 | 未开始 |
-| F6 | 局末结算回顾 + 图鉴收藏 + 主动撤退 | RoR2 结算与图鉴 / Hades 图鉴 | 第 4 梯队（建议提前穿插） | S～M | 无（统计字段随模块开发同步埋点） | 未开始 |
+| A1 | 专有 Buff 卡补齐入池（含爆炸专有扩充） | GDD-002 欠账 + 枪火铭刻 | 第 1 梯队 | S～M | 无 | 待验收 |
+| B1 | 元素异常与双元素反应 | 枪火重生三元素（火/毒/雷改火/冰/雷） | 第 2 梯队 | M | 无 | 待验收 |
+| B2 | 双武器槽 + 快速切枪 + 双子共鸣 | 枪火双子铭文 / 双武器切换 | 第 3 梯队 | M | 无 | 待验收 |
+| B3 | 双卡进化 / 流派配方合成 | 吸血鬼超武 / Ball x Pit 进化 / Hades 双重祝福 | 第 2 梯队 | M | 前置卡与机制卡已入池 | 待验收 |
+| B4 | 灵佑式「核心异能」开局三选一 | 枪火重生灵佑 | 第 2 梯队 | S～M | 无 | 待验收 |
+| B6 | 召唤与炮台流派 | 幸存者召唤流 / 械灵构筑 | 第 3～4 梯队 | M | 无 | 待验收 |
+| C3 | 弹匣与换弹机制（可选深化） | 传统射击弹匣构筑 | 第 4 梯队（评审后定） | M | 无（键位 R 与重开按 Phase 隔离） | 待验收 |
+| C4 | 武器「超频改造」三选一 | 哈迪斯之锤 / DRG: Survivor 超频 | 第 4 梯队 | M～L | Mk 改装系统（已存在） | 待验收 |
+| D1 | 精英词缀系统落地（含光环/护盾） | 枪火精英 / RoR2 精英 + GDD-002 第七节 | 第 2 梯队 | M | 无 | 待验收 |
+| D2 | 新战术敌人角色（盾卫/狙击红线/冲锋） | 射击肉鸽敌人职能分工 | 第 4 梯队 | M | 无 | 待验收 |
+| D3 | Boss 多技能轮盘 + 阶段狂暴 | 哈迪斯 / Returnal / 枪火 Boss | 第 2 梯队 | M～L | 无 | 待验收 |
+| D4 | 波次目标多样化（占点/生存/斩首） | RoR2 传送门充能 / 战术目标 | 第 4 梯队 | M | D1（斩首波配精英最佳） | 待验收 |
+| E1 | 局内货币「晶币」+ 磁吸拾取 | 枪火铜钱 / RoR2 金币 | 第 3 梯队 | S | 无 | 待验收 |
+| E2 | 场景宝箱 + 行脚商 + 工匠洗练 | 枪火行脚商/工匠 / RoR2 打印机/拆解器 | 第 3 梯队 | M | E1（晶币）+ 较深的奖励池 | 待验收 |
+| E3 | 分支光柱二选一 + 门上奖励预告 | 哈迪斯路线 DAG / 枪火路线 | 第 3 梯队 | M | 无（建议 E1/E2 奖励池就位后做） | 待验收 |
+| E4 | 藏宝室特殊挑战房（4 种规则） | 枪火藏宝室 / Dead Cells 限时门/诅咒箱 | 第 3 梯队 | M | E1、B3 或高阶奖励作为房奖 | 待验收 |
+| E5 | 环境交互与隐藏要素（元素桶/裂缝墙/弹跳垫） | 场景机关 / 隐藏房探索 | 第 3 梯队 | S～M | B1（冰桶冻结若走元素系统）或独立减速 | 待验收 |
+| F1 | 横向解锁池（武器/卡牌/装备成就解锁） | RoR2 挑战解锁 / Dead Cells 图纸 | 第 4 梯队 | M | 有足量可解锁内容池（B/C 扩充后） | 待验收 |
+| F2 | 惩罚契约 Heat + 神器/规则变体试炼 | 哈迪斯 Heat / RoR2 神器 / 枪火每日试炼 | 第 4 梯队 | M | 多项基础模块（词条按模块逐步解锁） | 待验收 |
+| F3 | 诅咒卡 / 月相卡（高风险高回报） | RoR2 月球物品 / 枪火诅咒秘卷 / Hades 混沌 | 第 4 梯队（F2 后或同批） | S～M | 洗练回收通道（E2）体验更佳 | 待验收 |
+| F4 | 多角色 / 战术原型 + 专属觉醒池 | 枪火英雄 / RoR2 幸存者 / Ball x Pit 角色 | 第 4 梯队 | M～L | B 扩充卡池 | 待验收 |
+| F5 | 无尽回廊深化（词条轮替/多 Boss/里程碑） | RoR2 无尽/模拟器 / 枪火无尽 | 第 4 梯队 | S～M | D1 词缀、D3 多 Boss 技能组 | 待验收 |
+| F6 | 局末结算回顾 + 图鉴收藏 + 主动撤退 | RoR2 结算与图鉴 / Hades 图鉴 | 第 4 梯队（建议提前穿插） | S～M | 无（统计字段随模块开发同步埋点） | 待验收 |
 
 ---
 
 ## 四、竞品机制参考库（外部搜集结果与出处）
 
-以下机制摘自各标杆游戏的公开资料与 wiki，作为各项设计的参照原型（具体数值不照搬，按本项目的 TTK 与操作节奏重新标定）：
+> 以下机制摘自各标杆游戏的公开资料与 wiki，作各项设计的参照原型；具体数值不照搬，按本项目的 TTK 与操作节奏重新标定。
 
-| 对标游戏 | 已核实的核心机制摘要 | 来源 |
+| 对标游戏 | 核心机制摘要 | 来源 |
 |---|---|---|
-| **枪火重生 Gunfire Reborn** | ① 灵佑：开局/轮回三选一核心机制（如「以暴制暴」暴击倍率 +1x 且 50% 概率暴击、「江湖把戏」用武器技能叠幸运一击、「战斗法师」按暴击倍率加技能伤害）；② 秘卷分普通/稀有/传说/诅咒；③ 武器铭刻（金/蓝/绿/双子），**双子铭文让两把武器共享词条**，工匠可强化、换双子、洗练词条；④ 三元素（火/毒/雷）各自异常 + 两两组合（火毒爆炸、火雷傀儡控场、毒雷瘴气范围百分比掉血）；⑤ 藏宝室隐藏/分支房（妖气惊变挑战、钱龙秘藏等）；⑥ 行脚商（买秘卷补给、队友复活）、工匠（强化/铭刻）、奇货商（精魄换强化品）、灵佑使；⑦ 每日试炼规则包（如「经济压力」持币扣血上限但购物反给钱、「祸福难料」3 传说+3 诅咒秘卷、「元素世界」每区禁一种元素、「狭路相逢」1 血怪潮+禁回血+暴击叠移速、「爆炸狂欢」爆炸叠弹道）；⑧ 角色主/副技能 + 清房金爵「觉醒三选一」。 | [萌娘百科](https://moegirl.icu/%E6%9E%AA%E7%81%AB%E9%87%8D%E7%94%9F)、[入坑指南](https://api.xiaoheihe.cn/maxnews/app/share/detail/2780176)、[系统玩法介绍](https://www.163.com/dy/article/FM86UTIE0526RUDF.html)、[官方更新公告](https://gfrm.yijoys.com/cn/news/news_748.shtm)、[DLC 灵界来客评测](https://www.ucg.cn/newsinfo/4292579.html) |
-| **雨中冒险 2 Risk of Rain 2**（TPS 肉鸽直接标杆） | ① 主动装备 Equipment（冷却触发）+ 精英装备（装备槽内常驻被动生效）；燃料电池加充能、溺亡者手势减 CD 并自动释放；② 物品分白/绿/红/黄（Boss 专属掉落）/蓝（月球）/紫（虚空）等阶；③ 月球物品高风险高回报（塑形玻璃伤害翻倍生命减半、纯净减 CD 但触发负运气、石流肩甲生命翻倍移速减半）；④ 虚空物品腐化替换特定基础物品；⑤ 3D 打印机（吃同色碎片或同稀有度物品换指定物品）+ 拆解器 Scrapper（把废卡拆成同色碎片，优先被打印机消耗）+ 多商店终端（3 件商品看到内容后付费挑 1 件）；⑥ 传送门充能阵地战（圈内充能、圈外变慢）；⑦ 20 个神器 Artifacts 改变全局规则，部分由挑战解锁；⑧ 金币局内消费、月球币跨局保留、难度随时间推进。 | [Interactables Guide](https://www.gamebrief.net/blog/risk-of-rain-2-interactables-guide-2026)、[Items & Artifacts Guide](https://www.gamebrief.net/blog/risk-of-rain-2-items-artifacts-guide-2026)、[Lunar Items List](https://deltiasgaming.com/risk-of-rain-2-ror2-all-blue-items-list-and-how-they-work)、[Scrapping Guide](https://scrapping-in-risk-of-rain-2)（实操要点：先拆解后打印） |
-| **哈迪斯 Hades 1/2** | ① 门图标预告奖励的部分信息 DAG 分支路线（看图标选下一间房，主动塑造本局走向）；② 双重祝福 Duo Boons（需两位神系都投资才进池，跨系质变）+ 传奇祝福（奖励单系专精）；③ 代达罗斯之锤 Hammer：稀有攻击动作机制改造，常带正面+负面取舍（如伤害 +50% 但攻速变慢、攻击改为突进斩/旋斩）；④ 混沌之门（进门先承受诅咒，撑过去换稀有奖励）；⑤ 惩罚契约 Heat：自选难度词条攒 Heat 换悬赏奖励，含 Damage Control（敌人每层免伤护盾，克制多段小伤）、Approval Process（祝福少一个选项，三选一变二选一）、Routine Inspection（封印部分镜子天赋）、Heightened Security（陷阱伤害强化）；⑥ 信物 Keepsake（开局佩戴定向影响构筑）。 | [Hades Patterns](https://saschb2b.github.io/game-mechanics/games/hades/patterns)、[Boons & Hammers](https://saschb2b.github.io/game-mechanics/games/hades/boons-and-gods)、[Heat Guide](https://hadeswiki.com/posts/hades-heat-guide) |
-| **死亡细胞 Dead Cells** | ① 三色卷轴（暴虐/战术/生存）：伤害共享指数曲线（每 +5 属性约翻倍 DPS），生命独立二次曲线各自有平台期，鼓励单色专精；双色卷轴偏向玩家最低属性（软限制纯单系）；双色武器吃两色中最高者，无色武器永远吃最高属性；② 限时门 / 无伤门：限时到达或本图零伤开额外奖励；③ 诅咒宝箱：开箱带诅咒计数，杀满 N 只怪解咒，期间受伤受重罚；④ 变异 Mutation 最多装备 3 个，每过图可重选；⑤ 细胞/图纸解锁装备进池。 | [Dead Cells Stats Wiki](https://deadcells.wiki.gg/wiki/Stats)、[Game Design Lab Scaling](https://teemo.dev/game-design/dead-cells/systems/scrolls-gear-and-scaling-reference)、[官方 Patch Notes](https://dead-cells.com/patchnotes/5) |
-| **深岩银河：幸存者 DRG: Survivor** | 武器超频 Overclock：武器升级（常见在 6 / 12 / 18 级里程碑）解锁「超频二选一」，大幅改变武器功能或附加元素/召唤机制（如炮台加履带跟随玩家、改变弹道模式），同时常附带代价（降低装填速度、降低瞄准速度或射速权衡）。 | [Overclocks Guide](https://commonsensegamer.com/deep-rock-galactic-survivor-how-to-unlock-all-overclocks-hcfe)、[DRG:S Beginner Guide](https://fantasywarden.com/games/deep-rock-galactic-survivor-beginners-guide) |
-| **Returnal / Roboquest / Deadlink** | Returnal：第三人称弹幕（环形、螺旋、追踪弹，配合冲刺穿弹与跳跃读招）、武器熟练度解锁词缀槽、故障/寄生虫风险交换、肾上腺素连杀节奏；Roboquest：冲刺+二段跳高机动、武器模组改装、分支节点地图、30~45 分钟一局节奏；Deadlink：肩冲撞入敌群兼做装填/进攻（移动与输出合成循环）。 | [SteamVault Roguelite Shooters 2026](https://steamvault.dev/best/best-roguelite-shooters)、[ChoostGames GFR-likes](https://choostgames.com/blog/games-like-gunfire-reborn)、[GameVault Roguelites](https://gamevault.com/blog/best-roguelite-games-steam) |
-| **Ball x Pit（2025–2026 融合进化代表）** | 融合与进化（Fusion & Evolution）：A+B 满足条件合成全新形态（95+ 配方），部分高级进化有多条配方路径，部分进化会锁定其他进化路线制造决策张力；角色直接改写槽位与规则（如球槽翻倍但无被动槽、仅 2 球槽但更多被动槽）。 | [Ball x Pit Evolutions Guide](https://ballxpit.space/evolutions)、[NexaCurrent Build Picks](https://nexacurrent.com/gaming/steam-2026-12-18-build-variety-replayability-c952c398.html) |
+| **枪火重生 Gunfire Reborn** | 灵佑开局三选一核心机制、秘卷稀有度/诅咒分层、武器三色铭刻（双子铭文共享词条，工匠强化/换双子/洗练）、火/毒/雷三元素异常与两两反应（爆炸/傀儡/瘴气百分比掉血）、藏宝室与分支房、行脚商/工匠/奇货商/灵佑使、每日试炼规则包、角色主副技能。 | [萌娘百科](https://moegirl.icu/%E6%9E%AA%E7%81%AB%E9%87%8D%E7%94%9F)、[系统玩法介绍](https://www.163.com/dy/article/FM86UTIE0526RUDF.html) |
+| **雨中冒险 2 Risk of Rain 2** | 主动装备 Equipment（冷却触发）+ 精英装备（槽内常驻）；白/绿/红/黄/蓝月球/紫虚空物品等阶，月球物品高风险高回报、虚空物品腐化替换；3D 打印机 + 拆解器碎片循环、多商店终端三选一；传送门充能阵地战；20 个全局规则神器（部分靠挑战解锁）；局内金币/跨局月球币。 | [Interactables Guide](https://www.gamebrief.net/blog/risk-of-rain-2-interactables-guide-2026)、[Lunar Items List](https://deltiasgaming.com/risk-of-rain-2-ror2-all-blue-items-list-and-how-they-work) |
+| **哈迪斯 Hades 1/2** | 门图标预告奖励的 DAG 分支路线；双重祝福（双神系投资才进池）+ 传奇祝福；代达罗斯之锤改造攻击动作并带取舍；混沌之门（先受诅咒换稀有奖励）；惩罚契约 Heat 自选难度词条（含 Damage Control、Approval Process 等）；信物 Keepsake 定开局方向。 | [Hades Patterns](https://saschb2b.github.io/game-mechanics/games/hades/patterns)、[Heat Guide](https://hadeswiki.com/posts/hades-heat-guide) |
+| **死亡细胞 Dead Cells** | 三色卷轴共享指数成长与生命独立二次曲线（鼓励单色专精，双色偏向最低属性）；限时门 / 无伤门；诅咒宝箱（杀 N 怪解咒，期间受伤重罚）；最多 3 个变异可过图重选；细胞/图纸解锁装备进池。 | [Dead Cells Stats Wiki](https://deadcells.wiki.gg/wiki/Stats)、[Game Design Lab](https://teemo.dev/game-design/dead-cells/systems/scrolls-gear-and-scaling-reference) |
+| **深岩银河：幸存者 DRG: Survivor** | 武器超频 Overclock：升级里程碑解锁「超频二选一」，大幅改变武器功能或附加元素/召唤机制，常附代价（降装填/瞄准/射速等权衡）。 | [Overclocks Guide](https://commonsensegamer.com/deep-rock-galactic-survivor-how-to-unlock-all-overclocks-hcfe) |
+| **Returnal / Roboquest / Deadlink** | Returnal：第三人称弹幕（环形/螺旋/追踪弹）+ 冲刺穿弹、武器熟练度与故障/寄生虫风险交换；Roboquest：冲刺+二段跳高机动、武器模组改装、分支节点地图；Deadlink：肩冲撞入敌群兼做装填/进攻。 | [SteamVault Roguelite Shooters](https://steamvault.dev/best/best-roguelite-shooters) |
+| **Ball x Pit** | 融合与进化：A+B 满足条件合成全新形态（95+ 配方），高级进化可有多条路径并锁定其他路线制造决策张力；角色可改写槽位规则（槽位翻倍但少被动等）。 | [Ball x Pit Evolutions Guide](https://ballxpit.space/evolutions) |
+
 
 ---
 
 ## 五、分梯队落地路线图
 
-> 不一次性全做。按依赖关系分四个梯队推进，每一梯队结束都是可独立打包试玩的完整版本。单个冲刺建议采用「1 个核心大模块 + 2～3 个 S 级小模块」的搭配，控制联调面。
-
-### 第 1 梯队：补地基与现成果实（建议冲刺 5）
-
-- **包含**：A1（专有卡补齐入池）＋ A2（重掷快捷键与软定向）＋ C1（冲刺闪避）＋ B5（主动技能槽，首批 4 个装备）＋ A3（营地武器架交互与靶场）。
-- **理由**：专有卡底层全做好，纯捡现成；冲刺 + 主动技能是后续一切弹幕 Boss、冲锋怪、身法流的前置条件；靶场盘活营地与 14 把枪资产。
-- **建议子步骤**：① 契约与键位冻结（第九节）→ ② C1 冲刺 + B5 装备槽并行 → ③ A1 专有卡效果与入池 → ④ A2 与 A3 收尾 → ⑤ 集成试玩与 DPS/TTK 校验。
+> 不一次性全做。按依赖关系分梯队，每梯队结束都是可独立打包试玩的完整版本；单个冲刺建议采用「1 个核心大模块 + 2～3 个 S 级小模块」，控制联调面。
 
 ### 第 2 梯队：构筑质变与战斗对手（建议冲刺 6，可拆 6A / 6B）
 
 - **6A（对手侧）**：D1（精英词缀 6 种）＋ D3（Boss 技能轮盘与三图专属 Boss、狂暴阶段）。
 - **6B（构筑侧）**：B1（元素异常与三系反应）＋ B3（双卡进化，首批 8 个配方）＋ B4（灵佑式核心异能，首批 6～8 个）。
-- **理由**：先有值得躲的对手，再给玩家值得追的构筑目标。拆成 6A、6B 可避免单次 Swarm 协作文件冲突过大（6A 主碰 `Enemies/`、`Waves/`，6B 主碰 `Upgrades/`、`Player/`、`Combat/`）。
+- **拆分原因**：先有值得躲的对手，再给玩家值得追的构筑目标；6A 主碰 `Enemies/`、`Waves/`，6B 主碰 `Upgrades/`、`Player/`、`Combat/`，避免单次 Swarm 协作文件冲突过大。
 
 ### 第 3 梯队：局内经济与关卡变化（建议冲刺 7）
 
 - **包含**：E1（晶币与磁吸掉落）＋ E2（宝箱/行脚商/工匠洗练）＋ E3（双光柱分支路线）＋ E4（藏宝室特殊挑战房，先做限时猎杀/诅咒宝箱/无伤房 3 种规则型）＋ E5（元素桶、隐藏裂缝墙、弹跳垫）＋ B2（双武器槽与双子共鸣）。
-- **顺带建议**：C2（右键精瞄 ADS + 爆头，与 B2 一起调 `PlayerWeapon` 瞄准与切枪逻辑，合并改一次最省事）；B6（召唤流派，若第 1 梯队 B5 已做好炮台，可同批加入浮游炮与召唤强化卡）。
+- **顺带建议**：B6（召唤流派，可同批加入浮游炮与召唤强化卡）。
 
 ### 第 4 梯队：长线耐玩与模式扩充（建议冲刺 8 起持续排期）
 
@@ -179,28 +170,27 @@
 ### 梯队依赖关系速览
 
 ```
-C1 冲刺 ───────┬──► D3 Boss 弹幕/冲撞/跃击 ──► D4 波次目标、F5 无尽 Boss 轮换
-               ├──► D2 盾卫/狙击红线/冲锋兵
-               └──► B4 灵佑（疾风步等冲刺联动选项）
+D3 Boss 弹幕/冲撞/跃击 ──► D4 波次目标、F5 无尽 Boss 轮换
+D2 盾卫/狙击红线/冲锋兵
 
-B5 主动装备槽 ──► B6 召唤与炮台流 ──┐
-A1 专有卡入池 ──┼──► B2 双武器槽与双子共鸣 ──► F4 多角色（主副技能/双枪差异）
-                └──► B3 双卡进化（依赖前置卡与机制卡池够深）
+B6 召唤与炮台流 ──► F4 多角色（主副技能/双枪差异）
+B2 双武器槽与双子共鸣 ──► F4 多角色（主副技能/双枪差异）
 
 E1 晶币掉落 ──► E2 宝箱/行脚商/工匠洗练 ──► F3 诅咒卡（洗练提供后悔药）/ E4 诅咒宝箱
-A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪可解锁）──► F2 契约与试炼（长线目标）
+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪可解锁）──► F2 契约与试炼（长线目标）
 ```
+
 
 ---
 
-## 六、28 项玩法详细开发规格草案
+## 六、23 项玩法详细开发规格草案
 
 > 每条包含：元信息、规则与建议数值、工程落点、验收断言。验收断言供离线/编辑器自动化测试与人工试玩双重核对。
 
 ### A 类：立即可捡的现成果实
 
 #### A1. 专有 Buff 卡补齐入池（含爆炸专有扩充）
-- **状态**：未开始 | **成本**：S～M | **梯队**：第 1 梯队 | **前置**：无
+- **状态**：待验收 | **成本**：S～M | **梯队**：第 1 梯队 | **前置**：无
 - **借鉴**：GDD-002 第四/七节欠账、枪火武器专属铭刻。
 - **规则与数值草案**：
   - **第一批：落地 GDD-002 已定稿但漏进池的 5 张专有卡 + 1 张通用卡**（标题避开与现有通用卡重名）：
@@ -224,35 +214,19 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
   1. 手持步枪时，候选池包含步枪专有且不含霰弹/狙击专有；换霰弹后已叠的步枪专有层数保留且 `IsActive == false`，换回步枪后恢复生效。
   2. 「血猎悬赏」生效后每波多刷恰好 2 只悬赏怪，且未杀光悬赏怪时 `IsWaveCleared == false`。
   3. 「子母弹头」子弹不二次递归分裂，单次爆炸对同一目标最多结算 1 次子母溅射。
-
-#### A2. 重掷键盘快捷键 + 卡池流派软定向
-- **状态**：未开始 | **成本**：S | **梯队**：第 1 梯队 | **前置**：无
-- **规则草案**：
-  - 三选一面板打开期间按 **`Q`**（备选 `4`，默认 Q）触发 `GameDirector.RerollUpgrades()`；重掷按钮文案改为 `重掷 (Q) · 剩余 {N} 次` / `重掷（已用完）`。
-  - **流派软定向（可开关，默认开，`[SerializeField] bool softArchetypeWeighting = true`）**：给 `UpgradeDefinition` 加 `string Tag`（可选值如 `crit, splash, multishot, melee, close, survive, sustain, summon`）。发牌计算候选权重时：若该卡 Tag 非空且玩家已持有 **≥2 层**同 Tag 卡，则该卡权重 ×1.5（参数可调 1.3～2.0）。专有卡原有 ×2 在此基础上相乘。
-- **工程落点**：`GameInput` 加 `ReadRerollPressed()`（对应 `KeyCode.Q`，支持 `OverrideReroll` 并加入 `ClearOverride`）；`GameDirector.Update` 的 `Phase.Upgrade` 分支处理；`UpgradeCatalog.PickWeightedIndex` 当前是“先抽稀有度、再按卡权重抽卡”两段式——软定向权重乘在第二段同稀有度内蓄水池循环里，**第一段稀有度总权重不变**，避免软定向意外抬高 Epic 出现率。`OfferFilter` 不用改。
-- **验收断言**：
-  1. `OverrideEnabled = true` 时设 `OverrideReroll = true`，下一次 Update 后 `RerollsRemaining` 减 1、候选刷新且该标志被自动清回 false（不会连扣两次）。
-  2. 软定向开启时，同稀有度内高 Tag 命中卡的理论权重为普通卡 1.5 倍，而不同稀有度间的相对出率不变。
-
-#### A3. 营地武器架交互 + 靶场试枪
-- **状态**：未开始 | **成本**：S～M | **梯队**：第 1 梯队 | **前置**：无
-- **借鉴**：枪火工坊 / 射击游戏靶场。
-- **规则草案**：
-  - **武器架可拿枪**：`HubArmory` 的 14 把展示枪记录各自 `weaponName` 与世界坐标。玩家水平距离某把枪 ≤ 2.2 m 时，屏幕提示「按 E 拾取试玩：{武器中文名}（{类别}）」。按 E 切换玩家当前手持武器（`PlayerWeapon.ApplyBase` + `GameDirector` 无需参与，因 Hub 场景无 `GameDirector` 或未被战斗使用——直接操作 Player 上的 `PlayerWeapon`），原枪留回架上（架上展示模型不用消失，或拿起时隐藏该模型、放下/切走后恢复）。走出 Hub 进关时：`HubDirector.EnterArena` 当前写死 `run.WeaponName` 为空（用默认枪），**改为把玩家在营地最后手持的武器名写进 `run.WeaponName`**——这样玩家在营地武器架挑好枪，进关就带这把枪出门（默认枪仍可由默认配置决定，避免空手）。如果担心“开局就能白拿 Epic 火箭筒”过强，可加开关 `allowCarryHubWeaponIntoArena`（默认 true 方便爽玩与测试，正式平衡时可改为“营地试枪仅体验，出门重置为初始枪”——**建议默认：营地试枪自由，但进关时若未通过解锁仅携带默认初始枪；或者在 Hub 靶场区自由切枪、石门进关按已解锁规则结算**。最稳妥初版：进关带营地当前手持枪，配合 F1 解锁池上线后再加过滤）。
-  - **靶场区**：在营地空地一侧（如东侧或西侧，距营火 ≥ 14 m 不挡路）摆 3 个固定假人（距离玩家站位约 10 m / 20 m / 30 m）+ 1 个沿轨道往返移动假人（速度 3 m/s，行程 ±6 m）。假人使用胶囊/靶心圆盘模型（代码 Primitive + 材质即可，不用新 FBX），头顶 2 m 显示血条占位与实时伤害数字（复用 `DamageText`）。假人血量设 10000，被打后 3 s 未受击自动回满；旁边立一块小标牌/屏幕角落文本显示「最近命中：{伤害} · 暴击 {是/否}｜近 3 秒 DPS：{值}」。
-- **工程落点**：`HubArmory` 保存 `(weaponName, transform)` 列表；`HubDirector.Update` 检测最近枪距离并处理 `E`；新建 `HubTargetDummy`（**直接实现 `Combat.IDamageable`，不挂 `EnemyHealth`**：后者带死亡音效、`PlayDeath` 与延时 `Destroy`，且会被误当作敌人统计；假人内部累加伤害并触发回调给靶场统计板）；`WeaponPreviewRig` 继续负责架上的静态自转预览（玩家手上持枪走 `Player` 预制体 `LowerArm.R` 下的 14 把枪模型，`CharacterVisual.ShowOnlyWeapon(name)` 已是现成机制——Hub 拿枪只需 `PlayerWeapon.ApplyBase(weaponDef)` 并同步 `CharacterVisual` 武器显隐！先检查 `PlayerWeapon.ApplyBase` 是否已驱动 `CharacterVisual`，若没有则在 Hub 拿枪处调 `visual.ShowOnlyWeapon`）。`RunState.WeaponName` 与 `GameDirector.RestoreFrom` 衔接。
-- **验收断言**：
-  1. 靠近武器架第 3 把枪按 E 后，玩家手持模型切换为对应武器，`PlayerWeapon.Damage` 等于该武器基础伤害；换拿另一把后前一把恢复基础值不串修正。
-  2. 连续射击靶场假人 3 s，靶场 DPS 统计值与实际打出的总伤害/时间误差 ≤ 10%；假人 3 s 后回满血且不消失、不触发清波逻辑。
-  3. 营地默认按 E 进营门、按 M 开选图面板、按 Tab 开天赋互不干扰。
+- **实际落地记录**：2026-12-24 · 冲刺 5A（S5A-ENG-01）——**本次仅落地第一批 6 张（步枪聚焦 / 快速拔枪 / 双管齐发 / 横扫千军 / 贯穿弹 / 血猎悬赏）+ 第二批爆炸专有 3 张（温压弹头 / 子母弹头 / 爆燃冲击），共 9 张专有卡进池**；**第三批 4 张（手枪「致命连点」、霰弹「近身威慑」、近战「收刀回气」、狙击「屏息定点」）未做，待后续冲刺安排**。9 张均为 `UpgradeCatalog.BuildAll()` 静态实例，专有权重 ×2、换枪休眠/恢复与 `OfferFilter` 过滤沿用现有框架；新增 13 个 `UpgradeEffect` 枚举（含冲刺 5 张卡），其余 7 张按原规划数值落地。
+  - 「子母弹头」口径差异：直击 = 35% 武器单发伤害；自身 1.5 m 小溅射按「直击的 30%」实现（≈10.5% 武器伤害）；直击目标排除自身溅射，3 颗子母弹共享命中去重集合、单目标单次爆炸最多结算 1 次，`MaxDepth = 1` 不递归（子子弹不再分裂）。
+  - 「血猎悬赏」：每波开始经 `WaveSpawner.SpawnBountyReinforcements(Swarm, 2 × 层数)` 入增援队列并计入 `Pending/Alive` 清波账本；悬赏蜂群移速 ×1.1、金色染色 + 头顶金色标记、`EnemyTag.IsBounty = true`，必掉血包依赖敌人预制体带 `HealthPickupDropper` 后调用 `ForceAlwaysDrop()`——**若某地图兜底 Swarm 预制体缺该组件则不掉包（工程复核项，暂作已知风险记录）**。
+  - 2026-12-28 补记：**第三批 4 张专有卡已补齐**——「致命连点」（手枪 Epic，连续命中同目标每层射速 +8%，最多 4 层，1.5s 未命中或换目标清零）、「近身威慑」（霰弹 Rare ×2，10m 内命中减速 25%/1.5s，每层击退 +25%）、「收刀回气」（近战 Rare ×2，每次挥击首次近战击杀回复 6HP/层）、「屏息定点」（狙击 Rare，静止 0.6s 后伤害 +35% 且散布为 0）；专有卡共 13 张。新增四张卡的运行时加成已纳入 `ConditionalBuffs.StateLength = 19` 的跨图快照；仍待编辑器逐条验收。
+  - 派生伤害（子母弹 / 残影冲击 / 火团）统一走 `AreaDamage` 并按 `EffectiveDamage` 百分比结算，**不触发 `ShotHit / EnemyKilled`**，不计入以战续行 1 s 窗口与武器击杀回血（也不触发击杀冲击波与再次分裂），符合 9.2 防递归约束。
+  - 新增卡名与描述含常用汉字，TMP 字形需试玩确认；编辑器试玩与本节验收断言待 QA/主理人逐条验证（当前为代码完成 + 离线编译 0 错误，故状态记为 `待验收`）。
 
 ---
 
 ### B 类：局内构筑的“化学反应”
 
 #### B1. 元素异常与双元素反应
-- **状态**：未开始 | **成本**：M | **梯队**：第 2 梯队 | **前置**：无（建议 A2 标签系统就绪后联动加权）
+- **状态**：待验收 | **成本**：M | **梯队**：第 2 梯队 | **前置**：无（标签系统已就绪，可联动加权）
 - **借鉴**：枪火重生火/毒/雷异常与两两反应（本项目映射为火/冰/雷三系）。
 - **规则草案**：
   - **三系异常**（新增元素卡，通用 · Rare）：
@@ -273,9 +247,10 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
   1. 单次霰弹开火（8 弹丸全中同一目标）只判定一次元素附加（雷按 1 次概率、冰只加 1 层）。
   2. 火附着目标被雷命中触发「超载」时，两种元素被清空，4 m 内其他敌人也受到超载伤害，且超载伤害本身不再附加火或雷。
   3. Boss 被连续冻结触发时单次冻结时长 ≤ 普通怪的 40%，不会被永冻到无法行动。
+- **实际落地记录**：2026-12-28 · 冲刺 6B —— 新建 `Enemies/ElementalStatus.cs`（懒挂组件，火/冰/雷异常与超载/碎冰/超导反应，0.2s 静态反应冷却，Boss/精英冻结 ×0.35 且冻结结束给 0.5s 免疫）；`EnemyHealth` 新增 `ApplyDotDamage` 静默持续伤害与可叠加的 `AddDamageModifier/RemoveDamageModifier`；`EnemyController` 新增外部速度/攻击频率倍率字典；`GameDirector` 订阅 `ShotHit` 转发元素判定（每开火每目标一次）。新增 6 张卡进 `UpgradeCatalog`：烈焰弹头/寒霜弹头/雷霆弹头（Rare）、元素增幅（Rare ×3）、连锁引雷（Epic，前置雷霆弹头）、反应炉心（Epic，`RequiresTwoElements` 任意两张不同元素卡）。超导电弧按 2 目标/6m、50% 武器伤害实现；反应伤害均走 `AreaDamage` 或直接 `TakeDamage`，不触发 `ShotHit`。离线编译 0 error，待编辑器验收。
 
 #### B2. 双武器槽 + 快速切枪 + 双子共鸣
-- **状态**：未开始 | **成本**：M | **梯队**：第 3 梯队（建议与 C2 同批） | **前置**：A1（专有休眠让双枪有意义）
+- **状态**：待验收  | **成本**：M | **梯队**：第 3 梯队 | **前置**：无
 - **借鉴**：枪火双武器 + 双子铭文。
 - **规则草案**：
   - 两个武器槽：**主手（槽 0）/ 副手（槽 1）**，初始只有主手有枪。拿到武器卡（`WeaponCatalog` 换枪卡）时：若副槽为空 → 新枪进副槽并保留主手（若玩家当前主手血量/构筑更偏副手可手动切），HUD 武器区显示 `主手 AK Mk.II ｜ 副手 Shotgun Mk.I`；若两槽已满 → 新枪替换**当前手持**那一槽（旧枪丢弃）。
@@ -287,9 +262,10 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
   1. 主手步枪有 2 层步枪专有，副槽入手枪后切到手枪：步枪专有休眠、手枪专有激活；再切回步枪专有恢复。
   2. 主手 Mk.III、副手 Mk.I，来回切枪后各自改装等级不变；切图重载后两把枪名、各自 Mk 等级与当前手持槽完全恢复。
   3. 选卡面板打开时滚动滚轮不会切枪（`Phase != Fighting` 或 `!GameplayEnabled` 时屏蔽）。
+- **实际落地记录**：2026-12-28 · 全量补齐冲刺：双武器槽与快速切枪（滚轮 / C，0.2s 开火锁，近战冷却受游侠「双枪之心」减至 0.05s）落地于 GameDirector.AcquireWeaponFromCard / TrySwitchWeapon / RunState.WeaponSlots；HUD 左下显示主副手与当前槽位；切枪/切图保留各自弹药、Mk 等级与激活槽；「双子共鸣」的切枪强化由 F4 游侠「双枪之心」觉醒承接。
 
 #### B3. 双卡进化 / 流派配方合成
-- **状态**：未开始 | **成本**：M | **梯队**：第 2 梯队 | **前置**：前置卡已在池（A1 后更佳）
+- **状态**：待验收 | **成本**：M | **梯队**：第 2 梯队 | **前置**：前置卡已在池
 - **借鉴**：吸血鬼超武、Ball x Pit 进化、哈迪斯双重祝福。
 - **规则草案**：
   - 新建配方表 `EvolutionCatalog`（纯 C# 静态表，每条 = `id, title, description, requirements: (cardA, stacksA, cardB, stacksB), resultCard`）。
@@ -308,9 +284,10 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
 - **验收断言**：
   1. 凑齐材料后下一次 `OfferUpgrades` 的 3 张候选中必有且仅有 1 张对应进化卡；不满足材料的玩家永不在随机池抽到进化卡。
   2. 选择进化卡后原有材料卡的 `GetStacks` 不变，进化卡自身可跨图保留并在 `UpgradeCatalog` 静态实例上找回层数。
+- **实际落地记录**：2026-12-28 · 冲刺 6B —— 新建 `Upgrades/EvolutionCatalog.cs`（8 条配方 + 静态进化卡实例），进化卡追加进 `UpgradeCatalog.All` 供 `RunState` 引用，`OfferFilter` 默认排除 `IsEvolution`；`GameDirector.DrawOffer` 在材料满足时固定占 1 格并忽略重掷排除（同批最多 1 张）；`ChooseUpgrade` 照常入 `Stacks`，`RestoreFrom` 按 `Stacks` 重建 `ConditionalBuffs` 进化标记。8 个进化效果按规划数值落地（霰裂星雨、弱点崩解、血潮震荡、金属风暴、反震力场、狂战士之血、风暴之眼、爆裂护盾）；弱点崩解 3 枚破片随机分配给 3.5m 内其他敌人、无其他敌人时对原目标补 1 枚；爆裂护盾额外自带 40 点保底护盾上限（材料不含护盾卡）且溢出转化不会截断已有超额护盾；霰裂星雨与普通溅射一致触发击杀效果。离线编译 0 error，待编辑器验收。
 
 #### B4. 灵佑式「核心异能」开局三选一
-- **状态**：未开始 | **成本**：S～M | **梯队**：第 2 梯队 | **前置**：C1（若首批含冲刺联动灵佑）
+- **状态**：待验收 | **成本**：S～M | **梯队**：第 2 梯队 | **前置**：无
 - **借鉴**：枪火重生灵佑。
 - **规则草案**：
   - 触发时机：新开一局从营地进 `Arena`（或 `HubDirector.EnterArena` 后首图 `Intro` 开始前）弹出一次专属三选一，标题「选择核心异能（本局限选一次）」，选完关闭并进入第 1 波 `Intro`。普通切图不再弹。若通过 `JumpToMapForDebug` 调试跳图，不强制补弹（方便测试）；按 R 重开重置。
@@ -321,83 +298,34 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
     3. 「过载核心」：连续按住开火超过 1.5 s 后，射速随持续开火时间每秒 +15%（最高 +75%），停火超过 1.0 s 后加成清零。
     4. 「磁能护盾」：生命上限 -25（不低于 50），护盾上限 +80、护盾回复不再要求脱战（每秒回复 8 点，即使战斗中只要 4 s 未受击亦同常规延迟，但回复速度高）。
     5. 「赏金猎人」：每张地图随机标记 5 只非 Boss 怪为「悬赏目标」（头顶金色倒三角），击杀悬赏目标额外掉落 15 晶币（若 E1 晶币尚未上线则改为必掉血包 + 额外 20% 伤害加成——初版若无 E1 可把此灵佑换为「处刑时刻」：对生命低于 20% 的非 Boss 敌人伤害 +50%、Boss 低于 15% 时伤害 +25%）。**建议初版先上不依赖晶币的 8 个，E1 上线后再换赏金版。**
-    6. 「疾风步」：冲刺充能恢复时间 -35%，冲刺结束后 1.5 s 内射击无额外散布且射速 +25%（未实装 C1 时该灵佑暂从池里隐藏）。
-    7. 「玻璃圣典」：技能/主动装备冷却 -30%（若 B5 未就绪则同样隐藏），且每 5 s 未开火后第一枪伤害 +100%。
+    6. 「疾风步」：冲刺充能恢复时间 -35%，冲刺结束后 1.5 s 内射击无额外散布且射速 +25%。
+    7. 「玻璃圣典」：技能/主动装备冷却 -30%，且每 5 s 未开火后第一枪伤害 +100%。
     8. 「孤狼」：身上每张专有 Buff（含休眠中的不算，只算当前生效的）提供全武器伤害 +4%，每张普通通用 Buff 仅提供 +1.5%（在现有所有通用/专有修正之外最后乘算，引导玩家凑本类专有卡，与 A1 强联动）。
 - **工程落点**：`RunState` 加 `public string CoreRelicId;`；`GameDirector` 在 `Awake` 流程中：判断是否为全新开局（`RunState` 刚由 `HubDirector` 创建且 `CoreRelicId == null` 且 `MapIndex == 起点` 等标记——为避免营地 M 选第 2/3 图开局漏弹，可用 `RunState` 加 `public bool CoreRelicOffered;` 标志），在 `Phase.Intro` 前插入一个子状态或复用 `Phase.Upgrade` 加一个 `_isCoreRelicOffer` 布尔分支：`ChooseUpgrade` 时若 `_isCoreRelicOffer` 则走 `ApplyCoreRelic` 而非普通 `ApplyUpgrade`（`timeScale` 处理与普通三选一致）。`CoreRelicCatalog` 纯代码配数值与描述。各灵佑效果通过 `WeaponModifiers`（弹幕/伤害）、`ConditionalBuffs`（过载/孤狼倍率）、或对应组件参数（冲刺 CD、护盾回复、近战剑气发射）落地。
 - **验收断言**：
   1. 新开局弹出灵佑三选一时游戏时间暂停且角色不能移动开火；选择后只生效一次，`CoreRelicOffered` 为 true，切图重载后 `CoreRelicId` 保留且不重复弹窗。
   2. 「孤狼」在持有 2 个生效专有与 3 个通用 Buff 时伤害额外乘区 = `1 + 2×0.04 + 3×0.015 = 1.125`，专有换枪休眠后该加成立即按生效数量重算。
-
-#### B5. 主动技能 / 装备槽
-- **状态**：未开始 | **成本**：M | **梯队**：第 1 梯队 | **前置**：无
-- **借鉴**：RoR2 Equipment（含燃料电池、溺亡者手势）+ 枪火主动技。
-- **规则草案**：
-  - 玩家新增 1 个**主动装备槽**，固定键位 **`F`** 释放（HUD 左下武器区旁显示装备名与冷却填充遮罩/秒数）。初始默认携带「集束手雷」（保证开局第 1 波就有主动手段，不用等掉落）。
-  - 装备定义 `EquipmentDefinition`（纯 C# 数据类 + `EquipmentCatalog` 静态表：Id, Title, Description, Cooldown, Execute 委托）。
-  - 获取与升星：重复获得同一装备时「升星」（最多 3 星：每星冷却 -15%，最高 -30%），玩家同时只能持有 1 个主动装备，选择新装备卡时立即替换旧装备（装备卡描述统一写明「获得/替换主动装备：{名称}」，与新卡选择习惯一致，即选即换不做二次确认）。
-  - 获取途径：三选一加一类新卡「装备卡」（不计入 `weaponCardChance` 的武器卡名额！新增 `IsEquipmentCard` 标记单独限流——每次发牌最多 1 张装备卡，基础出现权重较低或做成第 4 种特殊卡位：普通三选一保持 3 格，其中约 **18% 概率**有 1 格是装备相关卡，无装备时给新装备、已有装备时给新装备替换或当前装备升星/装备强化被动卡）。另外精英怪（D1 上线后）与宝箱（E2 上线后）也可掉装备。
-  - **首批 6 个主动装备**（所有伤害均以 `PlayerWeapon.EffectiveDamage` 为基数）：
-    1. **集束手雷**（初始，CD 8 s）：向准星点投掷手雷（抛物线或直线飞行至瞄准点/碰墙即炸），造成 4.5 m 范围 300% 伤害，并在爆炸点向外射出 5 颗子弹各造成 80% 伤害。
-    2. **电磁轨道炮**（CD 14 s）：沿相机准星方向瞬发一道 45 m 穿透光束，对路径所有敌人造成 600% 伤害（可穿透盾卫正面盾），命中点有 0.25 s 蓝白粗光束特效（复用 `Tracer`）。
-    3. **寒冰新星**（CD 10 s）：以自身为中心释放半径 8 m 冰环，造成 150% 伤害并冻结非 Boss 敌人 2 s（Boss 减速 40% 持续 2 s）。
-    4. **诱饵投影**（CD 16 s）：在玩家前方 5 m（不可走点自动前推/最近可走点）放置一个全息分身（HP = 玩家最大生命 50%，持续 6 s），持续期间 10 m 内非 Boss 近战敌人优先追击分身（远程怪 50% 概率转火分身；Boss 不被嘲讽只受影响 30% 或免疫嘲讽避免逃课）。分身被打爆或到时自动消失（不计 `WaveSpawner` 敌人账本！）。
-    5. **哨戒炮台**（CD 20 s，持续 12 s）：在玩家身旁可站立地面部署一座自动机枪塔，射程 25 m，每 0.35 s 向最近敌人发射一发子弹（每发 60% 武器伤害，炮台同时最多存在 2 座，超过替换最早一座；炮台是无敌装置到时间自毁，简化 AI）。
-    6. **能量护盾脉冲**（CD 18 s）：立即获得 45 点护盾（可超出上限的部分最多 +45，10 s 后回收超出部分或简化为直接加护盾值不超 `MaxShield * 2`），并击退周围 5 m 内敌人。
-  - **配套被动强化卡**（进通用 Buff 池）：「超频电容」（Rare，上限 2）：主动装备冷却 -20%（乘法叠乘，总缩减上限 50%）；「备用电池」（Epic，上限 1）：主动装备最大充能层数 +1（有充能即可连续放两次，每层独立转 CD）；「自动释放协议」（Epic，上限 1，需前置已有装备——仅在已持装备时入池）：装备冷却一好就自动释放，但装备造成的伤害与护盾量 -20%（对标 RoR2 溺亡者手势）。
-- **工程落点**：新建 `Player/PlayerEquipment.cs`（挂 Player 预制体或由 `PlayerWeapon`/`GameDirector` `AddComponent` 兜底，处理 `F` 键读取、CD 与充能计时、装备实例化调用）；`RunState` 加 `EquipmentId, EquipmentStars, EquipmentCooldownRemaining`（切图保留剩余 CD，防止切图刷雷）；`GameInput` 加 `ReadEquipmentPressed()`（`KeyCode.F`）及对应 Override；`UpgradeDefinition` 加 `IsEquipment` / `Equipment` 引用字段（若用 `UpgradeCatalog` 静态持有装备卡实例以兼容 `Stacks` 字典，升星走层数 `GetStacks` 即可！**把“获得装备卡”设计为 `Stacks` 里记该装备卡的层数：1 层 = 获得/持有该装备，2 层 = 2 星，3 层 = 3 星，MaxStacks = 3**，这样跨图 `CaptureTo/RestoreFrom` 完全不用新写字典逻辑！而“当前手持装备 ID”单独存一个字段以便替换装备时清掉旧装备卡层数）。**推荐此方案**：`ApplyUpgrade` 遇到装备卡时：若当前已有别的装备，清除旧装备卡层数再 `Stacks[新装备卡] = 1`，否则层数 +1；被动卡「超频电容」「备用电池」「自动释放协议」是正常通用 Buff 走常规 `Stacks`。
-- **验收断言**：
-  1. 按 F（或 `OverrideEquipment = true`）释放手雷后装备进入 CD，CD 未结束时再按不触发；切图后剩余 CD 保留不会重置成可用。
-  2. 哨戒炮台持续时间结束后自动销毁；炮台击杀的敌人正常计入 `WaveSpawner` 清波（走 `EnemyHealth.TakeDamage`）且不掉落不了血包以外的异常物。
-  3. 持有装备 A 时选择装备 B 卡后，旧装备卡层数清零、当前装备变 B 且层数为 1；再选一次 B 卡层数变 2（2 星，CD 缩短）。
+- **实际落地记录**：2026-12-28 · 冲刺 6B —— 新建 `Upgrades/CoreRelicCatalog.cs`（8 个核心异能），`RunState` 新增 `CoreRelicId/CoreRelicOffered`；新开局首次进图 `GameDirector.Start` 立即以复用三选一面板弹出（`IsCoreRelicOffer` 分支，`timeScale = 0`、不可重掷），选择后写 `RunState` 并进入正常 Intro；切图由 `RestoreFrom` 恢复 ID 且不重复弹窗。首批 8 个采用规划建议：「赏金猎人」替换为不依赖晶币的「处刑时刻」（非 Boss <20% 血 +50%、Boss <15% +25%）；「磁能护盾」实现为生命上限 −25（不低于 50）、护盾上限 +80、护盾回复额外 +8/秒；「孤狼」按已获得的生效专有卡（每张 +4%）与普通通用卡（每张 +1.5%，不含进化卡）在 `EffectiveDamage` 最后乘算。临时武器/血量类修正在选中时一次性应用并随 `RunState` 快照跨图；动态效果按 `CoreRelicId` 实时读取。HUD 顶部右侧显示核心异能徽标，卡面与选卡标题/副标题已区分。离线编译 0 error，待编辑器验收。
 
 #### B6. 召唤与炮台流派
-- **状态**：未开始 | **成本**：M | **梯队**：第 3～4 梯队（可与 B5 同批） | **前置**：B5（共用炮台/召唤基类）
+- **状态**：待验收  | **成本**：M | **梯队**：第 3～4 梯队 | **前置**：无
 - **规则草案**：
   - 「浮游无人机」（通用 · Epic · 上限 3）：召唤 1 架环绕玩家飞行的机械浮游炮（与玩家水平距离 1.8 m、高 2.0 m，绕玩家以不同相位公转），每 0.7 s 自动朝玩家准星附近最近的敌人（20 m 内）或准星瞄准点发射 1 枚能量弹（造成 70% 武器单发伤害，可暴击率减半或不可暴——定为可触发玩家暴击率的 50% 暴击率，吃通用伤害加成但不吃多重射击弹丸数）。
   - 「自动机炮部署」（通用 · Epic · 上限 2）：每波战斗开始（`Phase.Intro → Fighting` 时）在玩家周围 4～8 m 的可走地面自动部署 1 座机枪塔（持续 20 s，每 0.3 s 一发子弹造成 50% 单发伤害，射程 22 m）。
   - 「械灵强化」（通用 · Rare · 上限 3）：所有召唤物与主动装备的攻击伤害 +30%，攻击速度 +15%。
   - 「械灵共鸣」（通用 · Epic · 唯一，前置 `Requires` 浮游无人机或自动机炮任一——现有 `Requires` 只支持单卡，做「浮游无人机」前置）：你的召唤物击杀敌人时，有 50% 概率触发你的「以战养战」回血（若无以战养战则回 1 HP），并减少主动装备冷却 0.5 s。
-- **工程落点**：新建 `Player/SummonManager.cs` 管理浮游炮与临时炮台的列表、公转与射击计时；统一做一个轻量 `AutoTurretBrain`（浮游炮跟随、机炮定点，只是更新位置方式不同），索敌直接遍历 `WaveSpawner` 的存活敌人列表（`GetAlive(int)` 遍历接口在迷宫简报里已核实存在）或 `FindObjectsOfType<EnemyHealth>()` 缓存 0.3 s 一次避免每帧 Find；子弹用射线瞬发（`Physics.Raycast` 或按最近方向直接 `TakeDamage` + `Tracer` 画弹道，不必模拟慢速子弹碰撞，省事且命中可靠）；召唤物伤害走玩家伤害倍率缩放。
+- **工程落点**：新建 `Player/SummonManager.cs` 管理浮游炮与临时炮台的列表、公转与射击计时；统一做一个轻量 `AutoTurretBrain`（浮游炮跟随、机炮定点，只是更新位置方式不同），索敌直接遍历 `WaveSpawner` 的存活敌人列表（`GetAlive(int)` 遍历接口已核实存在）或 `FindObjectsOfType<EnemyHealth>()` 缓存 0.3 s 一次避免每帧 Find；子弹用射线瞬发（`Physics.Raycast` 或按最近方向直接 `TakeDamage` + `Tracer` 画弹道，不必模拟慢速子弹碰撞，省事且命中可靠）；召唤物伤害走玩家伤害倍率缩放。
 - **验收断言**：
   1. 浮游炮叠加 3 层时场上有恰好 3 架无人机环绕且不重叠炸位置，切图后无人机数量与层数一致（重载后由 `SummonManager` 按层数重建）。
   2. 召唤物伤害数值随玩家「火力强化」层数同步提升；无人机击杀敌人能正常触发 `EnemyHealth.Died` 与清波计数。
 
 ---
+- **实际落地记录**：2026-12-28 · 全量补齐冲刺：新建 Player/SummonManager.cs（浮游无人机上限 3、自动机炮每波部署上限 2 持续 20s、械灵强化 3 层、械灵共鸣击杀触发以战养战回血与装备冷却 -0.5s），UpgradeCatalog 新增 4 张召唤卡；召唤物伤害实时读取 PlayerWeapon.EffectiveDamage，不进入 WaveSpawner 账本，击杀正常触发清波与结算统计。
 
 ### C 类：战斗操作与武器手感深度
 
-#### C1. 冲刺闪避 + 冲刺构筑流
-- **状态**：未开始 | **成本**：S～M | **梯队**：第 1 梯队 | **前置**：无
-- **借鉴**：RoR2 / Returnal 冲刺穿弹、Roboquest 冲刺、Deadlink 肩撞循环。
-- **规则草案**：
-  - 按 **`Shift`** 触发冲刺：方向 = 当前 WASD 输入的世界方向（无输入时取相机水平前方）；距离 **7 m**，持续 **0.18 s**（冲刺速度 ≈ 38.9 m/s，用 `CharacterController.Move` 分帧推进并撞墙即停），**前 0.12 s 获得无敌帧**（免疫敌人近战、弹丸、自爆伤害；可在无敌结束后保留 0.06 s 缓冲总计 0.18 s 全冲刺免伤，初版建议 **整个 0.18 s 冲刺过程免伤**，手感最爽快直观）。
-  - **2 次充能**（初始满充能），消耗 1 层后每 **3.0 s** 恢复 1 层（只有充能 < 上限时才走恢复计时）。跳跃中可以冲刺（空中冲刺后水平速度结束不残留惯性超速，恢复正常速度，竖直速度保留）。
-  - HUD：左下角生命/护盾附近或准星正下方 28 px 处画 2 个小菱形/方块充能格，亮 = 可用、暗 = 充能中并显示秒数；冲刺时镜头 FOV 短暂 +4° 或轻微后拉增强速度感（可开关）。
-  - **配套身法构筑卡**（进通用池）：
-    - 「残影冲击」（Rare，上限 2）：冲刺结束位置释放一道半径 4 m 冲击波，对周围敌人造成 150% 武器单发伤害并击退 4 m。
-    - 「火油轨迹」（Epic，上限 1）：冲刺路径每隔 1 m 留下一团火焰，持续 3 s，每秒对站在上面的敌人造成 50% 武器伤害（火团是临时触发区域，不挡路）。
-    - 「灵动扳机」（Rare，上限 2）：冲刺后 2 s 内射速 +30%，期间前 3 发子弹暴击率 +40%（同名叠层加射速不加层数上限，2 层共 +60%）。
-    - 「以战续行」（Epic，上限 1）：冲刺结束后的 1.0 s 窗口内击杀敌人，立即恢复 1 点冲刺充能（每次冲刺最多触发 1 次）。
-    - 「轻盈二段跳」（Rare，上限 1）：解锁空中额外跳跃 1 次（二段跳高度同普通跳 1.5 m，配合后续跑酷房）。
-- **工程落点**：`GameInput` 加 `ReadDashPressed()`（`KeyCode.LeftShift` / `RightShift` 或仅 LeftShift，建议两者都认 `KeyCode.LeftShift` 为主 + Override `OverrideDash`）；`PlayerController` 加冲刺状态字段、公开 `bool IsDashing`、`event Action DashStarted / DashEnded`，冲刺期间在 `Update` 移动计算开头分支处理水平位移（跳过常规 wish 速度与重力累加，保留落地贴地 -2f 垂直速度），`PlayerHealth` 加 `public bool Invulnerable`（由 `PlayerController.IsDashing` 或显式无敌计时器设置，`TakeDamage` 开头判 `if (Invulnerable || IsDead) return 0f;`，同时确保护盾/护甲/荆棘都不误触发——无敌期间不挨打所以荆棘也不反伤，合理）。火油轨迹用 `Physics.OverlapSphere` 周期 0.25 s 结算一次（避免 `OnTriggerStay` 物理帧与 timeScale 问题）。二段跳在 `PlayerController` 加 `_jumpsRemaining`（落地重置为 `1 + extraJumpCount`）。
-- **验收断言**：
-  1. 冲刺位移在平地约为 7 m（±0.8 m，含 CharacterController 步进容差），撞墙时被墙阻挡不穿模；冲刺前 2 次连续按均成功，第 3 次无充能无效；3.0 s 后恢复 1 层。
-  2. 冲刺过程中让自爆怪在身旁爆炸或弹丸命中，`PlayerHealth.Health` 与 `Shield` 均不减少；冲刺结束后恢复可受伤。
-  3. `Time.timeScale == 0`（选卡）时冲刺充能与计时停止（统一用 `Time.deltaTime` 自然停止）。
-
-#### C2. 右键精瞄（ADS）+ 弱点爆头
-- **状态**：未开始 | **成本**：S～M | **梯队**：第 3 梯队（建议与 B2 同批改 `PlayerWeapon`） | **前置**：无（键位与切枪表对齐）
-- **规则草案**：
-  - 按住**鼠标右键**：镜头进入精瞄（FOV 从默认缩到 `defaultFov × 0.7`、相机位置轻微拉近或向肩上方偏移），武器散布 ×0.45、有效射程/伤害不衰减，玩家移动速度 ×0.75；松开恢复。近战类（`WeaponType.Melee`）持有时右键**不加伤害也不减移速**（避免近战右键毫无意义的负面感；描述注明“枪械精瞄，近战保持腰射”）。
-  - **弱点爆头**：给所有有骨骼人形/怪物的 `CharacterVisual` 头部骨骼（或按 `MaxHealth` 模型的包围盒顶部 22% 高度生成一个球形子碰撞体 `HeadHitbox`，层与父物体相同可被 `PlayerWeapon` 射线打到）挂一个标识组件；`PlayerWeapon` 射线命中时若命中碰撞体属于头部，本次该弹丸伤害额外 ×1.5（弱点倍率，独立于暴击，若同时暴击则乘算——狙击爆头暴击一下伤害很可观）。
-- **工程落点**：`GameInput` 加 `ReadAimHeld()`（`GetMouseButton(1)`，含 Override 支持按住态 `OverrideAimHeld`——注意 ADS 是**按住型**输入，所以 Override 字段也用持续 bool，不像 `ReadFirePressed` 读一次清）；`TpsCameraRig` 加公开 `SetAimDownSights(bool active, float blendSpeed)` 在 `LateUpdate` 插值 FOV 与局部偏移；`PlayerController` 移动速度乘 `IsAiming ? 0.75f : 1f`；`PlayerWeapon` 计算 `_fireSpread` 与射程判断处乘 ADS 系数；`PlayerWeapon` 射线循环里判断 `hit.collider.GetComponentInParent<HeadWeakpoint>() != null`。近战与溅射不做弱点倍率（保持近战稳定）。
-- **验收断言**：
-  1. 非近战持枪右键按住时散布约降为原 45%、移速为原 75%、镜头 FOV 在 0.25 s 内平滑过渡；松开后 0.25 s 内恢复。
-  2. 命中头部碰撞体未暴击时伤害 = 单弹基础伤害 × 各修正 × 1.5；范围溅射不误吃 1.5 倍。
-
 #### C3. 弹匣与换弹机制（可选深化，需评审后立项）
-- **状态**：未开始（待评审） | **成本**：M | **梯队**：第 4 梯队 | **前置**：主理人评审决定采用“全局弹匣”还是“仅特定卡/模式启用”
+- **状态**：待验收  | **成本**：M | **梯队**：第 4 梯队 | **前置**：主理人评审决定采用“全局弹匣”还是“仅特定卡/模式启用”
 - **评审要点（先记录利弊，不盲目上马）**：
   - **利**：增加射击节奏感（弹匣管理、切枪取消换弹、最后一发构筑、主动换弹流）；让「疾风装填」卡名真正名副其实（顺带把它的名字或描述一起校准，若不做换弹则建议把「疾风装填」改名为「疾风连射」避免误导）。
   - **弊**：改变当前“无限弹药随时扫射”的轻松割草手感，近战无弹匣概念需豁免，14 把枪要逐把配弹匣容量与换弹秒数，HUD 要加弹药计数。
@@ -409,9 +337,10 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
 - **验收断言**：
   1. 活着且非选卡阶段按 R 只换弹不触发 `Restart()`；死亡面板打开按 R 只重开不报错。
   2. 换弹途中切枪立即取消换弹且新枪弹药独立满匣（若切回原枪仍维持切走时的弹匣余量）。
+- **实际落地记录**：2026-12-28 · 全量补齐冲刺（评审后按要求落地）：WeaponCatalog 11 把远程枪配置弹匣与换弹时长、3 把近战保持无限；PlayerWeapon 新增弹匣/换弹/开火锁 API，R 换弹与死亡 R 重开按 Phase 隔离，切枪取消换弹并保留各自余量；新增 5 张弹匣配套卡（扩容弹仓/快速弹匣/末弹重击/战术换弹/换弹雷暴）；HUD 右下显示弹药与换弹进度；弹药随 RunState 跨图保存。
 
 #### C4. 武器「超频改造」三选一
-- **状态**：未开始 | **成本**：M～L | **梯队**：第 4 梯队 | **前置**：现有 Mk 改装系统
+- **状态**：待验收  | **成本**：M～L | **梯队**：第 4 梯队 | **前置**：现有 Mk 改装系统
 - **借鉴**：哈迪斯代达罗斯之锤、DRG: Survivor 超频 Overclock。
 - **规则草案**：
   - 触发：当玩家当前手持枪通过改装卡升到 **Mk.III** 与 **Mk.V**（或在任意 Mk 等级拿到新增的稀有三选一卡「枪匠超频」）时，紧接下一次奖励或立即追加一次**专属「超频二选一 / 三选一」面板**（不与普通三选一混抽，用专门标题「武器超频改造 · 当前武器名」）。为避免突然弹两次面板打断节奏，建议：**升到 Mk.III / Mk.V 后的下一次普通三选一时，3 张卡里固定 1 张变为该枪的超频改造选项**（最多同时存在 3 个已选超频槽/把枪，槽满后不再出该枪超频卡）。每把枪每局最多选 **2 个超频**（防无限叠加行为冲突），换枪后超频绑定在该枪身上（写进 `RunState` 的 `Dictionary<string, List<string>>` 或按枪名字符串列表存档），**换回这把枪时超频依然生效**（和专有 Buff 休眠精神一致，但超频机制只在持该枪时生效，天然不存在跨类失效问题）。
@@ -430,11 +359,12 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
   2. 「回旋飞刃」飞出和飞回同一敌人各只造成 1 次伤害，且飞刃始终能飞回玩家当前位置销毁，不残留在场上。
 
 ---
+- **实际落地记录**：2026-12-28 · 全量补齐冲刺：新建 Upgrades/OverclockCatalog.cs（8 个超频：AK 三连爆发/电弧跳弹、霰弹 独头重炮/龙息弹、近战 回旋飞刃/旋风横扫、狙击 磁轨贯穿、发射器 子母地毯）与 Combat/BoomerangBlade、OverclockBomblet、OverclockBurn、OverclockFireZone；PlayerWeapon 按当前武器接收超频 ID 列表并接入 Fire 链路；Mk.III 起普通三选一固定注入 1 张未持有超频卡（每把枪最多 2 个），选择写入 RunState.OverclockKeys 并在换枪/切图后保留；与 F1 的 Mk.V 首解锁联动。
 
 ### D 类：敌人、精英词缀与 Boss 战升级
 
 #### D1. 精英词缀系统落地（含光环/护盾）
-- **状态**：未开始 | **成本**：M | **梯队**：第 2 梯队（建议冲刺 6A） | **前置**：无
+- **状态**：待验收 | **成本**：M | **梯队**：第 2 梯队（建议冲刺 6A） | **前置**：无
 - **借鉴**：枪火精英怪、RoR2 精英怪与护盾层、GDD-002 第七节草案。
 - **规则草案**：
   - **出场规则**：第 1 张地图普通难度暂不刷精英（让玩家熟悉基础），第 2 张地图第 2 波起每波刷 **1 只**精英，第 3 张地图每波刷 **2 只**，无尽尾段每波刷 **3 只**（`WaveTable` 或地图配置字段 `eliteCountPerWave`，可在波次行 `WaveRow` 加 `eliteCount` 覆盖）。精英从非 Boss 的怪种（Heavy / Swarm / Ranged / Bomber 均可，优先 Heavy 与 Swarm）中挑选生成后附加词缀；BOSS 不挂普通词缀。
@@ -452,9 +382,10 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
   1. 「分裂」精英死后生成的 2 只子体在 `WaveSpawner` 存活列表中，未杀完子体时 `IsWaveCleared == false`；子体死亡不再分裂、不掉血包。
   2. 「装甲」对基础 3 点的小弹丸每次至少造成 `max(3 - 4, 3×0.5) = 1.5` 伤害，不会出现打不动的 0 伤免疫。
   3. 「战旗光环」精英死亡后，原先被加速的周围小怪在 0.5 s 内恢复原移速。
+- **实际落地记录**：2026-12-28 · 冲刺 6A —— 新建 `Enemies/EnemyAffix.cs`（6 种词缀 + 地面光环与头顶标记）；`EnemyHealth` 新增可叠加伤害修正列表；`EnemyController` 新增速度/攻击频率倍率通道与战旗光环查询。刷怪规则：地图 1 不出精英；地图 2 第 2 波起每波 1 只；地图 3 每波 2 只；无尽尾段（超出 `MapDefinition.waves`）每波 3 只；精英优先从 Heavy→Swarm→Ranged→Bomber 分配且同波不重复词缀（Banner 最多 1 只）。基础体型 ×1.15、生命 ×2.5（Swift ×3.5），Swift 移速 ×1.45/攻击频率 ×1.25；Armored 减 4 且保底 50%；Splitting 2 只 0.6 体型/25% 血/移速 +10% 子体经 `WaveSpawner.Register` 入账且不带词缀、不掉包；Barrier 80 盾 5 秒后 20/秒回盾并免疫击退；Volatile 0.5 秒后 3m 爆炸 20/60；Banner 10m 内非精英移速 ×1.25、攻击频率 ×1.2，死亡立即移除。精英奖励：独立「高纯度血包」回 20 HP（`HealthPickup.SpawnBonus` 不计 PropStats）并立即减少当前主动装备 2 秒冷却；E1 晶币尚未上线故未掉币。离线编译 0 error，待编辑器验收。
 
 #### D2. 新战术敌人角色（盾卫/狙击红线/冲锋）
-- **状态**：未开始 | **成本**：M | **梯队**：第 4 梯队（可与 D1 部分机制同批试点） | **前置**：C1（玩家有冲刺后应对手感最佳）
+- **状态**：待验收  | **成本**：M | **梯队**：第 4 梯队（可与 D1 部分机制同批试点） | **前置**：无
 - **规则草案**：
   1. **盾卫兵（Shieldbearer）**：归入新 `EnemyKind.Shielder`（或复用 Heavy 模型挂盾组件减少枚举改动——建议独立 Kind 方便 `WaveRow` 配置数量，但注意 `WaveRow` 字段是 `swarm/heavy/ranged/bomber` 固定列！**加新 `EnemyKind` 需要同步扩展 `WaveRow` 列与 `WaveTable.GetRow` 的 Clone/无尽逻辑，工作量中等；轻量做法是用“给某波生成的 Heavy/Ranged 附加行为组件”的方式派生，不改 `WaveRow` 列结构**。推荐后者：`WaveRow` 加可选 `shielderCount` 或在 `EnemyKind` 扩展后把 `WaveRow` 改为可扩展列表——评估后选最稳方案）。行为：移速 2.8 m/s，正面持一面宽 1.6 m 高 2.0 m 的金属/能量大盾（正面 120° 扇形内受到的非穿透子弹伤害减免 80%，且击退减免 90%）；从背后 240° 攻击全额伤害；爆炸溅射无视盾的 50% 减免（即溅射只减 40%），近战攻击盾有 50% 减伤但可击退。破盾值：正面累计承受 300 点伤害后盾碎掉（碎盾时硬直 1 s 并永久失去减伤，变成普通近战兵）——**正面刚也能打碎、绕后打更快、爆炸/穿透也能克制**，三条路都通。
   2. **激光狙击兵（SniperUnit）**：体型细高，悬浮或站立慢走（移速 2.0 m/s），保持与玩家 22～45 m 距离（太近会后退拉开）。攻击循环：锁定玩家当前位置 → 进入 **1.4 s 红线瞄准期**（从枪口向玩家拉一条红色细 `LineRenderer`，前 1.0 s 线较细且跟着玩家轻微跟瞄、最后 0.4 s 锁定不再跟玩家变粗变亮）→ 发射一道瞬时激光（造成 28 点伤害，命中线做白红闪光）→ 冷却 2.5 s。玩家看到线变粗只要在 0.4 s 内横移或冲刺离开弹道即可稳定躲开，新手也能读懂。
@@ -464,9 +395,10 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
   1. 盾卫兵正面受到 100 伤害非穿透直击只扣 20 血；从背后攻击扣满 100；正面累计破盾阈值后盾消失不再减伤。
   2. 激光狙击兵在 0.4 s 锁死阶段红线方向不再随玩家移动改变；玩家锁死后横向跑出激光宽度则不受伤。
   3. 冲锋兵前摇期间移速为 0 且红条朝向不追踪玩家；冲锋途中撞墙立即停止并进入眩晕状态。
+- **实际落地记录**：2026-12-28 · 全量补齐冲刺：新建 Enemies/TacticalEnemyRole.cs（TacticalEnemyFactory）、ShieldbearerComponent、SniperUnitBrain、ChargerBrain；盾卫正面 ±60° 减伤 80%（爆炸 40%、近战 50%）、累计 300 原始伤害破盾硬直 1s；激光狙击 1.4s 瞄准（后 0.4s 锁向加粗）后瞬时射线 28 伤害；冲锋兵 0.8s 红条前摇锁定方向、14m/s×13m 冲锋、命中 24 伤害击退 6m、撞墙硬直 1.8s 并 +25% 受伤，3s 全局冲锋令牌；WaveSpawner 在非首图按波次把部分 Heavy/Ranged 派生为战术变体，未改 WaveRow 列结构。
 
 #### D3. Boss 多技能轮盘 + 阶段狂暴
-- **状态**：未开始 | **成本**：M～L | **梯队**：第 2 梯队（冲刺 6A） | **前置**：**C1 冲刺**（没有冲刺则弹幕/冲撞难度过硬）
+- **状态**：待验收 | **成本**：M～L | **梯队**：第 2 梯队（冲刺 6A） | **前置**：无
 - **规则草案**：
   - 通用 `BossSkillController`（挂 Boss 根节点）：接管 Boss 的战斗循环——平时 `EnemyController` 近战追击；技能选择器每过一个 `skillInterval`（默认 **5.0 s**，狂暴后 **3.8 s**）且场上无正在进行的技能时，按冷却就绪情况与权重挑 1 个技能进入「前摇 → 执行 → 收招」流程。技能期间可保持慢速移动或原地不动（按技能配置），释放时 Boss 头部/身体发光提示。
   - **通用预警组件 `GroundTelegraph`**（程序化生半透红盘/红条 + 倒计时填充动画：外圈红框固定，内部红色从 0 填到 100% 表示即将爆炸，读盘极其直观——比单纯静态红圈好用得多！代码用 `PrimitiveType.Cylinder` 压扁 y=0.05，材质用 URP Unlit 或 Sprites/Default 半透明红，禁用阴影，注意透明队列 `renderQueue` 高于地面）。
@@ -487,9 +419,10 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
   2. 裂地冲撞一次过程对站立不动的玩家最多造成 1 次伤害（不会每帧重复扣血瞬杀）；冲撞结束后存在 ≥ 1.0 s 的硬直窗口。
   3. 玩家在冲刺无敌帧内穿过 Boss 弹幕与冲击环不掉血；跳跃可越过指定高度的低位弹丸。
   4. Boss 技能击杀与玩家同帧死亡时沿用 GDD-003 规则：**死亡优先，不开入口、不弹卡**。
+- **实际落地记录**：2026-12-28 · 冲刺 6A —— 新建 `Enemies/BossSkillController.cs`、`GroundTelegraph.cs`、`BossBullet.cs`、`BossGroundZone.cs`。5 个技能均带 ≥0.6s 预警：裂地冲撞（0.8s 前摇/14m/s×12m/单次 25 伤害与 4m 击退/1.5s 硬直，Sand 狂暴冷却 6.5s）、环形弹幕（2×16，狂暴 3×18）、扇形螺旋弹幕（4×7 每轮 +12°）、震地跃击（0.6+0.6s 抛物线/落地 5m 25 伤害/0.35s 后 4→14m 冲击环 15 伤害可跳跃或冲刺躲避/1.0s 硬直）、落石/冰锥雨（5×3m 1.3s 后最多单次 22 伤害，Frost 留减速区、Sand 留 8/秒灼烧区、Grove 不留区）。`EnemyController` 新增外部控制/外部速度接口，技能期间与硬直期间暂停 Boss 普攻；`BossBullet` 弹丸高度 0.9m 支持跳跃躲避。地图主题按 `MapDefinition.bossSkillProfile`（缺省 Auto 按下标 0 Frost / 1 Sand / 2 Grove）：Frost = 扇形+环形+跃击，狂暴追加冰锥雨；Sand = 冲撞+落石+跃击，半血召唤改为 2 蜂群 + 2 自爆；Grove = 冲撞+环形+扇形+地刺雨。地图 1 Boss 血量下限提高到 1400（之后每多一波 +120）；首次技能延迟 1.6s，狂暴阈值 40% 后间隔 5.0s→3.8s。冲撞预警条宽 4m 与 2m 判伤半径一致（段距离判定），环形/扇形前摇改为 Boss 自身发光 0.7s 不画误导地面圈；Boss 冻结时预警计时与技能同步暂停；`BossBullet` 池在换场景时清空；重叠落石区只结算一次灼烧并取最强减速。离线编译 0 error，待编辑器验收。
 
 #### D4. 波次目标多样化
-- **状态**：未开始 | **成本**：M | **梯队**：第 4 梯队 | **前置**：D1（斩首波配精英效果最佳）
+- **状态**：待验收  | **成本**：M | **梯队**：第 4 梯队 | **前置**：D1（斩首波配精英效果最佳）
 - **规则草案**：
   - 将非 Boss 波（第 1～4 波）中的**第 2 或第 3 波**以 50% 概率变为特殊波（第 1 张地图只在第 3 波概率出，给新玩家缓冲），波次开始横幅写明类型与目标，顶部第二行常驻显示进度替代或并列「剩余敌人 N」：
     1. **充能占领波（HoldZone）**：场地中心（迷宫则在当前战斗房间中心或路径中点大房间）升起一个半径 **7 m** 的蓝色充能光柱圈，充能进度 0→100%：玩家在圈内（水平距离 ≤ 7 m 且高度差 < 3 m）时每秒充能 **5%**（20 s 站满充满；站圈外每秒只 +0.5% 几乎停滞或停滞不变——用**站外停滞不扣进度**最宽容），场上持续刷怪（刷怪总数设上限如 30 只，死了补刷直到进度满或杀够保底数），**充能到 100% 时立即清空剩余小怪（或让它们原地自毁不掉落）并判本波胜利**——给玩家“清怪减压”还是“硬刚站圈”的选择。
@@ -501,11 +434,12 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
   2. 斩首波只杀小怪不杀头目永远不会提前胜利；两只头目都死后本波立即结束。
 
 ---
+- **实际落地记录**：2026-12-28 · 全量补齐冲刺：非 Boss 第 2/3 波按 50% 概率（首图仅第 3 波）随机进入充能占领（7m 蓝圈 5%/s 充能 100%）、限时生存（40s、每 8s 6~10 只增援）、斩首猎杀（2 只红标精英头目 + Swift/Barrier 词缀、每 12s 蜂群增援），新增 WaveSpawner.ClearRemainingEnemiesSilently（直接销毁不触发死亡/自爆）与 SpawnObjectiveTarget；HUD 顶部第二行显示目标进度，完成后无掉落清场并进入正常选卡结算；测试可用 ForceNextWaveObjectiveForTest 指定波型。
 
 ### E 类：关卡结构、地图事件与局内经济
 
 #### E1. 局内货币「晶币」+ 磁吸拾取
-- **状态**：未开始 | **成本**：S | **梯队**：第 3 梯队 | **前置**：无
+- **状态**：待验收  | **成本**：S | **梯队**：第 3 梯队 | **前置**：无
 - **规则草案**：
   - 杀怪掉落「晶币」实体（非每种怪必掉一堆导致满地物体：小怪（Swarm）有 60% 概率掉 1 枚面值 2 的晶币（期望 1.2 币/只），Heavy/Ranged/Bomber 掉 1 枚面值 5 的晶币，精英（D1）掉 2 枚面值 8 的晶币，Boss 直接掉落 3 枚面值 20 的大晶币（共 60）+ 直接自动入账 20 或全走拾取）。为控制场上 GameObject 数量，同时存在的晶币超过 **80 枚**时，新掉落的晶币直接合并到离掉落点最近的已有晶币上（面值相加、模型放大一点）——**合并机制简单又防止后期满地几百个物体拖帧**。
   - **磁吸**：玩家水平距离 ≤ **4.5 m** 时晶币开始飞向玩家（加速曲线 0.15 s 飞到），接触水平距离 ≤ 0.8 m 入账（跨图按规则不带走地上未捡晶币？GDD-003 规定“地上血包跨图消失防囤积”，晶币同理：进光柱时场上未捡的晶币**自动按 50% 折算直接入账**还是直接消失？建议**自动全收进钱包**！光柱在中心广场，玩家进光柱前地上的币自动飞进兜里，体验极佳、不用跑图捡币——明确写“进入下一图光柱时自动吸取全场剩余晶币入账”，爽快且无挫败）。
@@ -514,9 +448,10 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
 - **验收断言**：
   1. 击杀普通怪掉币后，玩家靠近到 4.5 m 内晶币自动飞向玩家并增加 `Coins`，远离超过 5 m 不吸；同屏超过 80 枚时新币合并使总数不继续增长。
   2. 切图进入光柱瞬间场上所有未捡晶币面值全额加到 `Coins` 并随 `RunState` 带到下一张地图；死亡重开后 `Coins == 0`。
+- **实际落地记录**：2026-12-28 · 全量补齐冲刺：新建 Props/CoinPickup.cs（4.5m 磁吸、0.8m 入账、同屏 80 枚合并、自动收集）与 CoinDropper（蜂群 60%×2、重装/远程/自爆 ×5、精英 2×8、Boss 3×20+自动 20）；GameDirector.Coins 与 RunState.Coins 实时同步并在进光柱前 AutoCollectAll 全额入账；HUD 右上角显示晶币，死亡/重开清零，F2 囤货/Heat 倍率已接入。
 
 #### E2. 场景宝箱 + 行脚商 + 铁砧改装台（含前置子项 E2-0 波间整备）
-- **状态**：未开始 | **成本**：M | **梯队**：第 3 梯队 | **前置**：E1（晶币）；内部前置 **E2-0 波间整备阶段**（必须先做，否则普通波之间没有自由活动时间开箱逛店）；建议 A1/B 奖励池扩充后体验最佳
+- **状态**：待验收  | **成本**：M | **梯队**：第 3 梯队 | **前置**：E1（晶币）；内部前置 **E2-0 波间整备阶段**（必须先做，否则普通波之间没有自由活动时间开箱逛店）；建议 A1/B 奖励池扩充后体验最佳
 - **借鉴**：枪火行脚商/工匠、RoR2 宝箱/多商店终端/打印机与拆解器。
 
 - **规则草案 — E2-0 波间整备阶段（前置流程改造）**：
@@ -538,7 +473,7 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
     2. 当前手持武器 Mk 改装 +1 级（仅当前枪未满 Mk.V 时进商品池，65 晶币）
     3. 大医疗包（立即回复 40% 最大生命；满血时改为回复护盾等量值或不可购买提示「生命已满」，定为**满血不可买并提示「生命已满」**，防止误花钱）
     4. 重掷次数 +2（35 晶币）
-    5. 随机未持有主动装备（B5 上线后开放进商品池，50 晶币）
+    5. 随机未持有主动装备（开放进商品池，50 晶币）
     6. 护盾补给（立即补满当前护盾并额外获得 +20 临时护盾或 +15 护盾上限——定案：**立即回复 50 点护盾**，无护盾上限时不超 `MaxShield`，若玩家 `MaxShield == 0` 则先给 `MaxShield` 加 20 再补满，保证对未点护盾卡的玩家也有用，30 晶币）
   - **铁砧改装台 + 锁定重掷（本版洗练/构筑修正定案）**：现有 `WeaponModifiers` 修正为只加不减结构，删卡退层需要全量重算 `Stacks` 修正（工程复杂、易和天赋/灵佑修正串账），因此**初版不实现删卡洗练**，改用零回滚风险的组合：
     1. **铁砧改装台**：在摊位旁放 1 座铁砧模型台，走近按 E 花费 **45 晶币**直接给当前手持武器 **Mk +1 级**（已达 Mk.V 时不可购买并提示「已达最高改装 Mk.V」）。给玩家一条花晶币稳定升枪的保底途径。
@@ -553,9 +488,10 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
   1. （E2-0）非 Boss 波选完卡后进入 `Phase.Breather`，15 s 倒计时内未按 G 时不开始下一波；按 G（或设 `OverrideEarlyStart`）立即进入 `Intro` 开始下一波；非末位 Boss 波后仍走原光柱阶段不进入 `Breather`。
   2. 晶币不足时按 E 不开箱不扣币并显示「晶币不足」提示；开启后箱子不可再次开启，奖励正确入 `Stacks` 或恢复生命；满血买医疗台提示「生命已满」不扣币。
   3. 锁定重掷：3 张卡中锁定第 1 张，按 `Q` 重掷后第 1 张保持原卡实例不变（不增加 `Stacks` 层数）、其余 2 张重新抽取且 `RerollsRemaining` 恰好减 1；新一批三选一时锁定位自动清空。
+- **实际落地记录**：2026-12-28 · 全量补齐冲刺（含 E2-0）：新增 Phase.Breather（普通非 Boss 波选卡后 15s 整备，Boss 后末位无尽 12s，G 提前开战，挑战房返回重置 10s）；Props/IInteractable + InteractableManager 统一 E 交互提示；ChestInteractable（普通 25/稀有 60/免费，70% Buff / 20% 回血或满血转 Buff / 10% 重掷，稀有箱走高稀有度三选一）、VendorItemStand（6 种商品、折扣与价格倍率）、AnvilInteractable（45 晶币 Mk+1）、EconomySceneSpawner 按地图摆放 3 普通+1 稀有箱/行脚商/铁砧并支持宝藏迷径额外免费箱与首件半价摊位；四选一锁定重掷（4/5/6 切锁，Q/按钮保留锁定卡只抽其余，仍扣 1 次重掷）已接入 HUD 与 GameDirector。
 
 #### E3. 分支光柱二选一 + 门上奖励预告
-- **状态**：未开始 | **成本**：M | **梯队**：第 3 梯队 | **前置**：E1/E2 奖励池就位后收益最大（机制本身无硬依赖）
+- **状态**：待验收  | **成本**：M | **梯队**：第 3 梯队 | **前置**：E1/E2 奖励池就位后收益最大（机制本身无硬依赖）
 - **规则草案**：
   - 第 1、2 张图 Boss 后（三选一结束、进入入口阶段 `OpenExit` 时），中心广场**生成 2 扇相距 10 m 的光柱**（如 (-6, 0, 0) 与 (+6, 0, 0)，仍在半径 16 m 无遮挡广场内；玩家刚选完卡若恰站 (0,0,0) 距两柱各 6 m > 2.5 m 触发半径，不会误进——若靠近边缘先保 1.0 s 升起动画现有规则即可），两柱各配一个悬浮标签与世界空间提示牌：
     - **左侧光柱（常规蓝，或对应下一图主题色）**：「常规推进 → {下一张地图名}」：正常切换地图，无额外词缀。
@@ -568,9 +504,10 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
 - **验收断言**：
   1. 玩家不进入光柱时两扇门都不触发；选择「险径」光柱后下一图 `RunState` 记录对应 `RouteModifier`，波次刷怪加成与赠送奖励恰好生效一次。
   2. 选择「常规」光柱时下一图完全走原规则（回归验证第 3 张地图仍是末位无尽逻辑不被分支改乱）。
+- **实际落地记录**：2026-12-28 · 全量补齐冲刺：Boss 后 OpenExit 生成左右两扇 6m 光柱（常规推进 / 随机险径·精英潮、宝藏迷径、血战速推）；MapExit 支持 TargetRoute 并在进入时记录 RunState.PendingRouteModifier；RunModifiers 统一承载路线倍率（额外精英、敌人数量 +25%、刷怪间隔 -30%、移速 +15%、稀有 +10/史诗 +8、进入奖励 40 晶币 + 高稀有三选一、Boss 额外三选一），靠近 8m 在 HUD 显示路线奖惩说明；常规路线零改动保证回归。
 
 #### E4. 藏宝室特殊挑战房（4 种规则）
-- **状态**：未开始 | **成本**：M | **梯队**：第 3 梯队 | **前置**：E1（晶币）+ **E2-0 波间整备阶段**；奖励池建议已有 A1 专有卡（若有 B3 进化池则奖励更丰厚）
+- **状态**：待验收  | **成本**：M | **梯队**：第 3 梯队 | **前置**：E1（晶币）+ **E2-0 波间整备阶段**；奖励池建议足够丰富（若有 B3 进化池则奖励更丰厚）
 - **借鉴**：枪火藏宝室（特殊规则房间）、Dead Cells 限时门与诅咒宝箱、Hades 混沌房。
 - **规则草案**：
   - **入口**：每张图开局时在场地外围（距中心广场 > 25 m 的可站立点；迷宫图放在出生房侧壁旁）生成一道悬浮的「藏宝室裂隙门」（紫青色旋转光环 + 地面光柱，视觉区别于 Boss 后的主题色入口）。每张地图刷 **1 道**，走近水平距离 ≤ 2.5 m 显示「按 E 进入藏宝室：{本图挑战类型名}」。**挑战类型在进门前就明确公示**，玩家根据自身构筑强弱决定是否挑战。**每道裂隙门整局限进 1 次**，完成或放弃后关闭。
@@ -598,9 +535,10 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
   2. 进入挑战房传送后，`WaveSpawner.Pending + Alive`（主战场剩余敌人）数值不因挑战房刷怪与击杀而变化；挑战房内怪物死亡可正常掉落血包。
   3. 跑酷台任意相邻两台垂直高差均为 1.2 m（≤ 1.25 m），不带二段跳卡的玩家仅使用基础单跳可登顶开箱；移动台只在水平方向移动。
   4. 挑战结束返回后，远端平台所有敌人、箱子与平台物体全部销毁；诅咒宝箱在护盾全吸收受击时也会按「受击」触发扣血惩罚，而生命扣减不会低于 1（仅指诅咒扣血部分，怪物正常伤害仍可致命）。
+- **实际落地记录**：2026-12-28 · 全量补齐冲刺：新建 Arena/ChallengeRoomController.cs（含内部交互与撤离点）、Props/RiftPortalInteractable；每图 1 道裂隙门，仅 Breather/ExitOpen 可进入（Fighting 拒绝并提示），平台位于 (0,0,-400) 60×60m 带围墙与掩体，0.3s 黑屏安全传送；四种规则：限时猎杀（60s/35 杀/高稀有三选一+60 币，失败 20 币）、诅咒宝箱（25 只怪/20 杀解咒，受击含护盾吸收即扣 30% 生命最低 1，可撤离，双次三选一+80 币）、无伤试炼（20 蜂群+6 远程+2 自爆，全程无 Damaged 得专属三选一，破无伤 30 币）、立体跑酷台（10 台 3×3m，高差严格 1.2m、水平 4.5m，第 4/8 台 X 轴 ±1.5m/3s，80s 登顶天空秘宝箱）；挑战敌人走 WaveSpawner.SpawnStandaloneEnemy 与控制器自有账本，不影响主战场 Pending/Alive，离开时清理全部平台对象与掉落物。
 
 #### E5. 环境交互与隐藏要素
-- **状态**：未开始 | **成本**：S～M | **梯队**：第 3 梯队 | **前置**：B1（若冰桶走元素系统；也可独立用减速代替，不强依赖）
+- **状态**：待验收  | **成本**：S～M | **梯队**：第 3 梯队 | **前置**：B1（若冰桶走元素系统；也可独立用减速代替，不强依赖）
 - **规则草案**：
   - **元素桶**（与现有 `ExplosiveBarrel` 并列，每图摆 8～12 个，开局由 `ArenaBuilder` 或新 `BarrelSpawner` 按场地可摆放点放置）：
     - **寒冰桶**（冰蓝发光罐，HP 30）：打爆后对半径 **5.5 m** 内所有敌人附加「寒霜 3 层」效果（冻结普通怪 2 s、精英/Boss 减速 40% 持续 2.5 s，若 B1 未上线则直接用自带减速组件）。寒冰爆发对玩家完全无伤害与减速影响（友好环境道具，鼓励玩家主动引怪到桶旁打爆利用）。
@@ -620,15 +558,16 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
   3. 玩家踩弹跳垫能跳上 y=6 m 平台，落地后跳跃功能正常无卡死。
 
 ---
+- **实际落地记录**：2026-12-28 · 全量补齐冲刺：新建 Props/ElementalBarrel（冰桶 5.5m 冻结普通怪 2s/精英 Boss 减速 40%×2.5s 且不伤玩家；雷桶 12m 最多 6 目标 180% 武器伤害+0.5s 麻痹）、JumpPad（17m/s 弹射）、BreakableSecretWall（250HP、裂纹随血量增强、击破后 MazeGrid.SetWalkable + Recount + 补地板）、ExtraWorldBuilder（每图 10 元素桶，竞技场 2 弹跳垫+6m 高空平台补给，迷宫不限跳台）；MazeBuilder 在内圈墙格挖 1 间 2×2 隐藏密室（入口格初始不可走由裂缝墙封住，附免费稀有宝箱+60 晶币）；MinimapHud 在 WalkableCount 变化时强制重揭迷雾；桶与墙均不进入 WaveSpawner 账本。
 
 ### F 类：局外成长、角色与长线重复可玩性
 
 #### F1. 横向解锁池（武器/卡牌/装备成就解锁）
-- **状态**：未开始 | **成本**：M | **梯队**：第 4 梯队 | **前置**：B/C 扩充后拥有足量“可解锁而不伤基础体验”的新内容
+- **状态**：待验收  | **成本**：M | **梯队**：第 4 梯队 | **前置**：B/C 扩充后拥有足量“可解锁而不伤基础体验”的新内容
 - **借鉴**：RoR2 挑战解锁物品（每个物品/角色有具体挑战条件，完成后永久加入掉落池）、Dead Cells 图纸投入收藏家解锁。
-- **设计原则**：**“解锁是增加新玩具，不是把基础平衡必需的卡锁住”**。初始卡池本身必须完整好玩（A1 专有卡建议大部分直接开放或仅少量高阶专有需解锁，避免新手期构筑太薄）。
+- **设计原则**：**“解锁是增加新玩具，不是把基础平衡必需的卡锁住”**。初始卡池本身必须完整好玩（专有卡建议大部分直接开放或仅少量高阶专有需解锁，避免新手期构筑太薄）。
 - **规则草案**：
-  - 初始开放：8 把基础枪（AK、SMG、Pistol、Revolver_Small、Knife_1、Shotgun、Sniper、GrenadeLauncher）+ 现有基础 26 张 Buff（A1 新专有也全开放）+ 初始灵佑 5 个。
+  - 初始开放：8 把基础枪（AK、SMG、Pistol、Revolver_Small、Knife_1、Shotgun、Sniper、GrenadeLauncher）+ 现有基础 26 张 Buff（新专有卡也全开放）+ 初始灵佑 5 个。
   - **首批可解锁内容（18 项左右）**，每项绑定一个清晰可完成的挑战条件：
     | 解锁内容 | 类型 | 建议解锁条件 |
     |---|---|---|
@@ -640,7 +579,7 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
     | 火箭筒 RocketLauncher | 武器（史诗爆炸） | 用爆炸物/溅射累计击杀 100 只敌人（跨局累计） |
     | 「玻璃」月相卡（F3） | 新卡入池 | 以生命低于 30% 状态连续击杀 30 只怪（或单局受伤后 5 秒内反杀 10 怪，简化为：单场 Boss 战结束时剩余生命 ≤ 20% 且获胜） |
     | 「磁轨贯穿」等超频（C4） | 新改造入池 | 对应枪改装到 Mk.V 一次（每种枪首次 Mk.V 解锁该枪专属超频卡进入后续卡池） |
-    | 新主动装备（B5 部分） | 新装备入池 | 例如：用集束手雷单次爆炸炸死 ≥ 6 只怪 → 解锁「电磁轨道炮」入装备池；累计释放主动装备 100 次 → 解锁「哨戒炮台」入池；零伤清完任意一波（非第 1 波）→ 解锁「能量护盾脉冲」。 |
+    | 新主动装备 | 新装备入池 | 例如：用集束手雷单次爆炸炸死 ≥ 6 只怪 → 解锁「电磁轨道炮」入装备池；累计释放主动装备 100 次 → 解锁「哨戒炮台」入池；零伤清完任意一波（非第 1 波）→ 解锁「能量护盾脉冲」。 |
     | 新灵佑（B4 高阶款） | 新灵佑入池 | 例如：不选任何武器卡通关第 2 图 → 解锁「利刃宗师」；一局拿到 ≥ 4 张专有卡并通关第 2 图 → 解锁「孤狼」。 |
     | 新角色原型（F4） | 新角色可出战 | 如「幽灵游侠」：累计冲刺 200 次解锁；「爆破狂人」：累计用溅射/爆炸击杀 300 只怪解锁；「重装壁垒」：累计护盾吸收伤害达 3000 解锁。 |
   - **解锁即时反馈**：达成瞬间（或当帧战斗安全后）屏幕上方弹出金色横幅「🏆 新内容解锁：{名称} — {解锁描述}」，音效提示；若解锁的是武器或角色，营地对应模型上的锁标识去掉；死亡/通关结算面板底部列出本局解锁的所有新内容。
@@ -650,9 +589,10 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
   1. 未解锁的「火箭筒」不出现在 `OfferUpgrades` 候选、不出现在随机换枪卡、也不被天赋「军械库」随机出来。
   2. 达成解锁条件后 `UnlockManager.IsUnlocked(id)` 立即为 true 并写入 `PlayerPrefs`，重开游戏进程后仍然保持已解锁；横幅只弹一次不重复弹。
   3. 被封存的卡不进三选一候选；若可用卡池被过滤到不足 3 张，`UpgradeCatalog.PickRandom` 现有兜底仍能正常发牌不报错不卡死。
+- **实际落地记录**：2026-12-28 · 全量补齐冲刺：新建 Progression/UnlockManager.cs、UnlockDefinition.cs（24 项解锁、PlayerPrefs JSON 持久化 roguetps.unlocks.v1、全部条件计数 API、封存 Ban 上限 20% 与 AllowsCard 统一过滤）；6 把武器、塑形玻璃月相卡、8 个超频、3 件主动装备、3 个核心异能、3 个角色原型按条件解锁并入池/入营地；PlayerPrefs 计数跨局保留；图鉴构筑页新增卡牌「封存/解封」按钮；TalentTree 军械库、OfferFilter、CoreRelicCatalog、VendorItemStand、HubArchetypeDisplay 均已接入过滤。
 
 #### F2. 惩罚契约 Heat + 神器/规则变体试炼
-- **状态**：未开始 | **成本**：M | **梯队**：第 4 梯队 | **前置**：按词条勾选时检测对应模块是否已实现（如词缀 Heat 依赖 D1）
+- **状态**：待验收  | **成本**：M | **梯队**：第 4 梯队 | **前置**：按词条勾选时检测对应模块是否已实现（如词缀 Heat 依赖 D1）
 - **借鉴**：哈迪斯惩罚契约 Heat、RoR2 神器 Artifacts、枪火重生每日试炼（怪奇梦境/规则变体）。
 - **规则草案**：
   - **模式入口（营地）**：在营地天赋祭坛旁加一个「**契约石碑**」（石碑方块 + 幽紫符文火把光，或悬浮石碑），走近按 E 打开契约面板（纯代码 UGUI，与 `TalentTreePanel` / `HubMapPanel` 同风格，与它们互斥开关：石碑面板打开时 Tab/M 不响应，按 Esc 或点关闭按钮关闭）。从营地正常进关（按 E 营门）或按 M 选图时，把当前契约配置带入新 `RunState`。
@@ -685,9 +625,10 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
   1. 勾选「精简抉择」后普通波三选一只有 2 张候选（无空卡槽残留），切图后依然为 2 张。
   2. 「玻璃天平」下玩家与敌人最大生命均变为基础 ×0.3、双方造成伤害 ×3（打一发 AK 对蜂群一击必杀，玩家被近战摸一下也极痛），切图重载后效果不丢不叠乘。
   3. 契约面板打开时天赋面板与选图面板不会同时弹出；主动退出/死亡结算后契约配置保留在营地供下一局继续使用（或提供一键清空按钮）。
+- **实际落地记录**：2026-12-28 · 全量补齐冲刺：新建 Progression/ChallengePactCatalog.cs（12 条 Heat 契约含 I/II 档、6 个规则包、Heat 计算、天赋封印 ranks 副本生成、PlayerPrefs roguetps.pact.v1 持久化）与 Hub/HubPactPanel.cs（2 列契约按钮 + 规则包单选 + 互斥置灰 + 一键清空 + 契约石碑交互）；新 RunState 写入 ActivePactIds/ActiveChallengePackId；各系统接入 RunModifiers（敌人数量/额外精英/玩家受伤/2 选 1/敌人护盾/移速攻速/血包减半与商店涨价/天赋封印/弹幕体积速度/Boss 40s 狂暴/护盾延迟/引爆范围引信、玻璃天平 ×3 伤害 ×0.3 生命、指挥权柄分页自选、囤货诅咒按钱包重算上限与掉落翻倍商店半价、祸福同箱 3 史诗+3 月相与 Epic+30、元素风暴每图/每波轮换、残血狂暴）；结算乘 Heat 1+0.1×Heat 或规则包 1.3，Heat 同时提供 +8% 晶币掉落。
 
 #### F3. 诅咒卡 / 月相卡（高风险高回报）
-- **状态**：未开始 | **成本**：S～M | **梯队**：第 4 梯队（可与 F2 同批，F2「祸福同箱」直接调用） | **前置**：无硬依赖（有洗练/替换渠道体验更好）
+- **状态**：待验收  | **成本**：S～M | **梯队**：第 4 梯队（可与 F2 同批，F2「祸福同箱」直接调用） | **前置**：无硬依赖（有洗练/替换渠道体验更好）
 - **借鉴**：RoR2 月球物品、枪火诅咒秘卷、哈迪斯混沌祝福。
 - **规则草案**：
   - 新增一档特殊卡视觉：**紫黑色边框 + 「月相」标签**（`UpgradeRarity` 不改枚举以免稀有度权重逻辑变动，在 `UpgradeDefinition` 加 `bool IsCursed` / `Scope` 不动，标签在 `HudController.RarityLabel` 优先判断 `IsCursed` 返回「月相 · {原稀有度}」，卡片底色叠深紫 30%）。
@@ -701,16 +642,17 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
     6. **沉重准星**（Rare，上限 2）：散布 -50%、射程 +30%，射速 -15%。
     7. **贪婪核心**（Common，上限 2）：晶币掉落与商店折扣收益 +40%（或捡血包回血 +30%，若无晶币时），但每次三选一中武器改装卡不再出现（不刷改装只刷 Buff，或反向上限）——简化纯通用：**击杀敌人有 20% 概率额外掉落晶币/血包，但你的护盾回复速度 -40%**。
     8. **反震直觉**（Rare，唯一）：受到伤害时向四周释放一圈冲击波对 6 m 内敌人造成 250% 伤害（CD 1.5 s），但你的生命上限 -20。
-    9. **孤注一掷**（Epic，唯一）：生命高于 80% 时伤害 +70%，生命低于 80% 时伤害 -10%（鼓励满血高手保持无伤，配合 C1 冲刺与护盾）。
+    9. **孤注一掷**（Epic，唯一）：生命高于 80% 时伤害 +70%，生命低于 80% 时伤害 -10%（鼓励满血高手保持无伤，配合冲刺与护盾）。
     10. **过载扳机**（Epic，上限 1）：射速 +60%，单发伤害 -18%，散布 +80%，击退 -30%（远距泼水换高射速，近战泼水收益更高，远近取舍鲜明）。
 - **工程落点**：`UpgradeDefinition` 加 `bool IsCursed`；`UpgradeCatalog` 建 `CursedCards` 列表并在 `BuildAll` 中构造（放进 `All` 以兼容 `RunState` 静态引用，但在 `OfferFilter` 默认排除 `IsCursed` 卡，发牌时由 `GameDirector` 按 6% 概率专门从 `CursedCards` 过滤可用项后挑 1 张替换进去，或 `OfferFilter` 加 `AllowCursed` 参数）；`PlayerHealth` 减生命上限时注意已有 `AddMaxHealth` 是否支持负值（查一下 `PlayerHealth.AddMaxHealth` 实现对负数的 Clamp 处理，必要时新增 `ModifyMaxHealth(float delta, bool clampCurrent)` 安全处理当前血量等比缩放）；`WeaponModifiers` 本身支持负数加减（`DamageAdd = -0.18f`、`FireRateAdd = 0.6f` 直接可用）；条件类（鲜血渴望禁击杀回血、狂血沸涌流血、孤注一掷高低血阈值）放 `ConditionalBuffs` 每帧更新（沿用现有 `Apply()` 模式但注意 GDD 提到的“每帧覆写 `DamageBonusMultiplier`”陷阱——项目现已改为条件倍率层，新增条件必须接入现有的乘积/求和提供者里，不要直接覆写公共字段）。
 - **验收断言**：
   1. 「塑形玻璃」选取后 `MaxHealth` 减半、当前血量不超过新上限且不低于 1，伤害修正翻倍；跨图切换后效果仍保留且不重复扣血上限（验证 `RestoreFrom` 不会把 `MaxHealth` 二次减半！——**重点**：负向属性修改如果既写进了 `General` 修正、又在 `PlayerHealth` 上限上扣了一次，恢复时 `MaxHealth` 是从 `RunState.MaxHealth` 恢复还是从 `BaseMaxHealth` 重算？`RunState` 有 `MaxHealth` 字段直接快照恢复，只要 `ApplyUpgrade` 只在选取时执行一次、`RestoreFrom` 只恢复快照不重跑 `ApplyUpgrade`，就不会重复扣！检查现有 `MaxHealth` 卡「急救包」是怎么存取的，沿用同一机制即可）。
   2. 「狂血沸涌」流血不会把玩家直接流死（血量 ≤ 15% 上限即停）。
   3. 月相卡默认不出现在普通池随机抽样里，只在低概率事件/F2 特殊规则注入时出现。
+- **实际落地记录**：2026-12-28 · 全量补齐冲刺：新建 Upgrades/CursedCardCatalog.cs（10 张月相卡：塑形玻璃/石流肩甲/轻灵肩甲/鲜血渴望/狂血沸涌/沉重准星/贪婪核心/反震直觉/孤注一掷/过载扳机，全部静态实例进 All 但 OfferFilter 默认排除）与 Player/CursedCardEffects.cs（动态倍率、狂血每秒 1% 流血不低于 15%、反震 6m 250% CD1.5s、贪婪 20%/层额外掉币/血包）；普通三选一每个 Buff 槽 6% 概率替换为可用月相卡（cursedCardChance 可调）；一次性效果在 ApplyUpgrade 结算；生命偷取/击杀回血失效通过 PlayerWeapon.Suppress 标志；暴击伤害/冷却/受击倍率均已聚合到外部倍率钩子。
 
 #### F4. 多角色 / 战术原型 + 专属觉醒池
-- **状态**：未开始 | **成本**：M～L | **梯队**：第 4 梯队 | **前置**：B5（主动装备/技能区分角色），B/A1 卡池扩充（让专属池有得可抽）
+- **状态**：待验收  | **成本**：M～L | **梯队**：第 4 梯队 | **前置**：B 扩充卡池（让专属池有得可抽）
 - **借鉴**：枪火重生英雄（太子元素猫、行者分身/镇妖索、新英雄能量屏障）+ RoR2 幸存者技能组 + Ball x Pit 角色规则改写。
 - **规则草案**：
   - **外观零新模型方案**：复用 Player 预制体与骨骼动画，换不同主色调材质变体（`_BaseColor` 换色或专用材质实例）+ 头顶/肩部/背部小配件（如游侠背后轻披风块、爆破手背上弹药箱方块、壁垒肩上重护甲片），一眼能区分。营地中央篝火旁立 **4 个角色雕像/化身桩**（每个站姿展示该角色招牌枪并缓慢呼吸/旋转，头顶标牌写角色名），玩家走近按 E 切换出战角色（`HubDirector` 保存所选 `archetypeId` 到 `PlayerPrefs` 并在出生时应用）。
@@ -721,27 +663,28 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
        - 被动规则：每波开始后前 6 s 内，射速 +15%、移速 +10%（开局先声夺人）。
        - 专属觉醒池（8 张，通过特殊「觉醒」节点获得，见下）：「先发制人强化」（波初增益延长到 10 s）、「步枪专精」（手持步枪时弹丸伤害 +20%）、「手雷扩容」（集束手雷分裂小弹数 +4）、「战场老兵」（每击杀 1 个精英永久在本局 +4% 伤害，可叠无限层——精英击杀计数钩子）等。
     2. **幽灵游侠（Ranger）**——冰蓝白色（建议条件解锁或初始开放供测试，正式可绑定 F1 解锁）
-       - 初始武器：SMG；初始主动装备：寒冰新星（或专属「烟雾弹」：投掷一团 6 m 半径持续 5 s 烟雾，烟雾内敌人丢失目标原地徘徊或减速 50%，玩家在烟雾内获得 30% 闪避/减伤——初版直接用 B5 寒冰新星即可，专属感靠被动与觉醒池拉开；若有余力做专属烟雾弹很贴游侠）。
+       - 初始武器：SMG；初始主动装备：寒冰新星（或专属「烟雾弹」：投掷一团 6 m 半径持续 5 s 烟雾，烟雾内敌人丢失目标原地徘徊或减速 50%，玩家在烟雾内获得 30% 闪避/减伤——初版直接用寒冰新星即可，专属感靠被动与觉醒池拉开；若有余力做专属烟雾弹很贴游侠）。
        - 被动规则：移速 +15%，切枪（B2 若已上线；无 B2 则改为「暴击击杀敌人后 2 s 内移速再 +20%」）后移速额外提升；暴击率 +5%。
        - 专属觉醒池：「幻影连击」（每次暴击后 1.5 s 内射速 +5%，最多叠 8 层）、「寒霜足迹」（移动时每隔 0.5 s 在脚下留 1.5 s 微霜区减速踩过的小怪 30%）、「游侠直觉」（生命低于 40% 时暴击率 +20%）、「双枪之心」（若 B2 在线：切枪冷却降到 0.05 s 且副手也共享 50% 游侠移速加成）。
     3. **爆破狂人（Demolitionist）**——赤红黄色
-       - 初始武器：GrenadeLauncher；初始主动装备：集束手雷（或 B5 新增专属「遥控地雷」：按 F 布置一颗地雷在地上，最多同时存在 6 颗，敌人踩到 2 m 内自动引爆造成 350% 伤害，**再次按 F 不会远程引爆而是补雷**——简单可靠不用双击逻辑；若想遥控引爆做成装备专属 F 短按放雷/有雷靠近敌人自爆即可）。
+       - 初始武器：GrenadeLauncher；初始主动装备：集束手雷（或新增专属「遥控地雷」：按 F 布置一颗地雷在地上，最多同时存在 6 颗，敌人踩到 2 m 内自动引爆造成 350% 伤害，**再次按 F 不会远程引爆而是补雷**——简单可靠不用双击逻辑；若想遥控引爆做成装备专属 F 短按放雷/有雷靠近敌人自爆即可）。
        - 被动规则：所有溅射与爆炸范围 +20%，溅射比例 +15%；自身受到爆炸桶/自爆怪的伤害 -35%（防爆猝死，安全感强）。
        - 专属觉醒池：「焦土政策」（爆炸区域留下 3 s 燃烧地面）、「连锁反应」（被你的爆炸杀死的敌人有 40% 概率再炸一次 2.5 m 小爆炸，递归深度上限 2）、「大口径装药」（爆炸溅射伤害 +40%，但射速 -10%）、「爆破护盾」（每次用爆炸同时炸到 ≥ 4 个敌人时回复 15 点护盾，CD 1 s）。
     4. **重装壁垒（Bulwark）**——橙黄重甲色
        - 初始武器：Shotgun；初始主动装备：**能量屏障**（专属主动装备，CD 14 s）：在玩家正前方 2 m 处展开一面宽 4.5 m、高 2.6 m 的半透明蓝色能量盾墙，持续 **5 s**。**盾墙只拦截敌方弹丸、不阻挡玩家与敌人实体穿行**（不用实体挡人碰撞，避免把玩家自己卡位；实现为敌方弹丸移动步进时对盾墙矩形做线段相交检测，命中即销毁该敌弹并闪蓝光）。屏障存在期间，站在屏障后方 4 m 扇形区域内的玩家每秒回复 **12 点护盾**。屏障开启期间**再次按 F 可提前关闭屏障**，并立即向正前方释放一道宽 5 m、长 12 m 的冲击波，对范围内敌人造成 **200% 武器单发伤害**并击退 4 m（提前关闭后正常进入冷却）。
        - 被动规则：最大护盾 +40（开局自带能量护盾基础），受到的击退减少 50%，近战与霰弹对护盾已破或护盾满值时的敌人各有小额增伤（简化：护盾值 > 50% 时伤害 +12%）。
-       - 专属觉醒池：「厚重壁垒」（护盾上限 +50，盾墙持续时间 +2 s）、「反射力场」（盾墙每拦截一发敌弹，向发射方向反弹一颗伤害 80% 的子弹）、「盾击冲撞」（冲刺结束时震退周围敌人并给自己 20 护盾，需 C1）、「不屈防线」（护盾归零后获得 3 s 伤害减免 40%，CD 10 s）。
+       - 专属觉醒池：「厚重壁垒」（护盾上限 +50，盾墙持续时间 +2 s）、「反射力场」（盾墙每拦截一发敌弹，向发射方向反弹一颗伤害 80% 的子弹）、「盾击冲撞」（冲刺结束时震退周围敌人并给自己 20 护盾）、「不屈防线」（护盾归零后获得 3 s 伤害减免 40%，CD 10 s）。
   - **「觉醒」奖励节点（角色专属三选一的获取节奏）**：除了普通三选一外，新增独立的**觉醒奖励**——在以下时刻弹出（标题「{角色名} · 觉醒强化」）：**击杀第 1、2、3 张地图的 Boss 后各多给 1 次觉醒三选一**（Boss 后现在已有“普通三选一 → 开入口”，改为 **Boss 后先弹普通三选一，选完立刻弹觉醒三选一，两次都选完再开光柱**！这样 Boss 后奖励感翻倍，玩家对 Boss 战期待感暴增；且不需要做复杂经验等级系统，每个地图 Boss 觉醒一次节奏刚刚好，一局 3 图通关共拿 3 次觉醒，末位无尽每多过 5 波 Boss 也再送 1 次觉醒）。
   - **专属池抽取**：`ArchetypeDefinition` 定义该角色 8 张觉醒卡（每局限选 1 层、最多 8 张池里抽 3 张不重复，若玩家 3 次觉醒拿了 3 张后池子还有 5 张，完全够抽；无尽多次觉醒抽满后改为给「通用强化觉醒」：伤害 +15% 或生命上限 +20 或护盾 +30 无限可选不卡壳）。觉醒卡**只对所属角色出现**，其他角色抽不到。
-- **工程落点**：`CharacterArchetype` / `ArchetypeCatalog`（静态数据表）；`UpgradeDefinition` 加 `string ExclusiveArchetypeId`（null 通用，非 null 仅该角色可抽）与 `bool IsAwakening`；`RunState` 加 `string ArchetypeId` 与 `int BossesDefeatedForAwakening` / 觉醒次数标记；`GameDirector` 在 Boss 波普通 `ChooseUpgrade` 完成后、进入光柱/下一波阶段前检查是否欠一次觉醒（`_pendingAwakeningOffer` 布尔或计数，处理跨图 `RunState` 也要存避免刚选完普通卡切场景丢觉醒），走与 B4 灵佑类似的面板复用分支（`_offerMode: Normal, CoreRelic, Awakening` 枚举区分当前面板在发哪种牌，`ChooseUpgrade` 按模式分发，代码结构干净不复制粘贴面板逻辑）；`HubDirector` 搭 4 个角色展示台（用 `WeaponPreviewRig` 思路实例化角色模型站桩或直接用玩家预制体复制一份禁用控制器只做展示 + 头顶角色名标牌），按 E 设 `PlayerPrefs` 存档并在 `HubDirector` 出生玩家时应用外观与 `PlayerWeapon` 初始枪；`TalentTree.ApplyTo` 的 `ApplyWeapon` 注意与角色初始枪优先级：天赋「军械库」（开局随机 Rare 武器）若点了的覆盖顺序明确为：**角色默认初始枪 → 天赋军械库（若触发则替换）→ 从 `RunState` 恢复携带枪**，在简报里写死这个优先级。
+- **工程落点**：`CharacterArchetype` / `ArchetypeCatalog`（静态数据表）；`UpgradeDefinition` 加 `string ExclusiveArchetypeId`（null 通用，非 null 仅该角色可抽）与 `bool IsAwakening`；`RunState` 加 `string ArchetypeId` 与 `int BossesDefeatedForAwakening` / 觉醒次数标记；`GameDirector` 在 Boss 波普通 `ChooseUpgrade` 完成后、进入光柱/下一波阶段前检查是否欠一次觉醒（`_pendingAwakeningOffer` 布尔或计数，处理跨图 `RunState` 也要存避免刚选完普通卡切场景丢觉醒），走与 B4 灵佑类似的面板复用分支（`_offerMode: Normal, CoreRelic, Awakening` 枚举区分当前面板在发哪种牌，`ChooseUpgrade` 按模式分发，代码结构干净不复制粘贴面板逻辑）；`HubDirector` 搭 4 个角色展示台（用 `WeaponPreviewRig` 思路实例化角色模型站桩或直接用玩家预制体复制一份禁用控制器只做展示 + 头顶角色名标牌），按 E 设 `PlayerPrefs` 存档并在 `HubDirector` 出生玩家时应用外观与 `PlayerWeapon` 初始枪；`TalentTree.ApplyTo` 的 `ApplyWeapon` 注意与角色初始枪优先级：天赋「军械库」（开局随机 Rare 武器）若点了的覆盖顺序明确为：**角色默认初始枪 → 天赋军械库（若触发则替换）→ 从 `RunState` 恢复携带枪**，写死这个优先级。
 - **验收断言**：
   1. 切换不同角色进关后，初始枪、初始装备、外观主色、被动效果一致对应；专有池只包含该角色 `ExclusiveArchetypeId` 匹配或为 null 的卡。
   2. Boss 后先出普通三选一、再出觉醒三选一，两者都选完后才进入光柱开启阶段（末位图则进入下一波无尽准备）；中途死亡或切图不丢未选觉醒次数，也不重复发已选过的觉醒。
   3. 「重装壁垒」能量屏障开启期间敌方弹丸无法穿过屏障伤到后方玩家；提前按 F 关闭屏障能向前发出冲击波并进入冷却。
+- **实际落地记录**：2026-12-28 · 全量补齐冲刺：新建 Progression/ArchetypeCatalog.cs（4 原型：先锋/游侠/爆破/壁垒，各 8 张专属觉醒 + 3 张通用觉醒，PlayerPrefs roguetps.archetype.v1）、Player/ArchetypeRuntime.cs（被动与全部觉醒动态倍率/寒霜足迹/焦土/连锁爆炸/爆破护盾/盾击/不屈防线/暴击连击等）、Combat/EnergyBarrier.cs（盾墙拦截敌弹、后方每秒回 12 护盾、提前关闭 5×12m 200% 冲击波并击退 4m）、Hub/HubArchetypeDisplay.cs（营火周围 4 雕像 E 切换）；新局按「角色初始枪/装备 → 天赋军械库 → 跨图恢复」优先级装配，Boss 后普通选卡→觉醒三选一→开光柱/整备，RunState 持久化 ArchetypeId/PendingAwakenings/AwakeningIds。
 
 #### F5. 无尽回廊深化
-- **状态**：未开始 | **成本**：S～M | **梯队**：第 4 梯队 | **前置**：D1 词缀、D3 多 Boss 技能组（这两项做完后无尽深化非常自然）
+- **状态**：待验收  | **成本**：S～M | **梯队**：第 4 梯队 | **前置**：D1 词缀、D3 多 Boss 技能组（这两项做完后无尽深化非常自然）
 - **规则草案**：
   - 修改末位地图无尽尾段（第 3 张图第 11 波起）的规则：
     - **波次词条轮替（Mutation Wave）**：每进入新无尽波，从词条池抽 1 个全局怪物强化词条附加给本波刷出的怪（波次横幅显示「无尽第 12 波 · 本波变异：狂热之血」）：
@@ -759,9 +702,10 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
 - **验收断言**：
   1. 同屏存活敌人达到并发上限时刷怪器暂停生成新怪（`Alive` 不超过上限），击杀部分敌人后队列继续补刷，且最终所有刷完杀完仍能正常触发 `IsWaveCleared` 进入下一阶段（绝不因上限死锁卡波）。
   2. 第 15、20 波刷出的 Boss 与常规末位图 Boss 不同（技能组/外观轮换），第 20 波后出现双 Boss 时 `BossAlive` 在所有 Boss 死前保持 true、光柱/清波判定需全部 Boss 死亡后才触发。
+- **实际落地记录**：2026-12-28 · 全量补齐冲刺：EndlessRules 提供 5 种无尽变异（迅捷之风/厚质甲壳/自爆狂热/能量护盾/巨大化）逐波不重复轮替；WaveTable.GetRow 无尽行蜂群上限 60、重装/远程/自爆每 2 波 +1 上限 20；WaveSpawner 加入同屏硬上限 MaxConcurrentEnemies=60、第 10 波后 1.04^(wave-10) 几何血量成长、无尽 Boss 三主题轮换与第 20 波起每隔一次 30% 双 Boss（各 0.65 血，BossAlive 待全部死亡）、每 3 波非 Boss 额外一次三选一、无尽 Boss +3 结算天赋点与 PlayerPrefs 最高波数记录；游戏内每波显示变异提示。
 
 #### F6. 局末结算回顾 + 图鉴收藏 + 主动撤退
-- **状态**：未开始 | **成本**：S～M | **梯队**：第 4 梯队（建议埋点与天赋撤退结算提前穿插在冲刺 6/7 顺手做） | **前置**：无（统计项随新模块上线逐步补充）
+- **状态**：待验收  | **成本**：S～M | **梯队**：第 4 梯队（建议埋点与天赋撤退结算提前穿插在冲刺 6/7 顺手做） | **前置**：无（统计项随新模块上线逐步补充）
 - **规则草案**：
   - **主动撤退与天赋结算公式修正（先修结算痛点）**：
     - 新增 `Esc` 暂停菜单（纯代码 UGUI 小面板：「继续游戏 / 带着战果撤退回营地 / 立即再来一局」），打开时 `timeScale = 0`、`GameInput.GameplayEnabled = false`、`Cursor.lockState = None`，关闭时恢复原状态。玩家点「带着战果撤退回营地」时执行一次天赋结算并回 Hub。
@@ -785,26 +729,23 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
   3. 图鉴打开时游戏暂停且角色不动、光标解锁；在局内按 J 打开再关闭后 `timeScale == 1` 且 `GameplayEnabled == true`；从图鉴里切页签与关闭无报错。
 
 ---
+- **实际落地记录**：2026-12-28 · 全量补齐冲刺：新建 Game/RunSummaryBuilder.cs 与 UI/RunSummaryPanel、PauseMenuPanel、CompendiumPanel；Esc 暂停菜单（继续/带战果撤退回营地/立即再来一局）、死亡或主动撤退统一走 SettleRunRewards（新公式 MapIndex×3+(Wave-1)/2+BossesKilled×2+大赢家×Boss数+无尽Boss×3，0 分且击杀≥20 保底 1，乘 Heat/试炼倍率向下取整，RunState.TalentSettled + 本地防重入，只发一次）；结算面板展示 6 项统计、构筑回顾（含进化/月相/觉醒配色）与新解锁；R 回营地 / T 跳过营地重开起始图；J 图鉴三页签（14 枪+3D 预览与解锁条件、卡牌/进化配方线索与封存、17 条敌人/词缀/Boss 对策），打开暂停并释放光标关闭恢复；本局统计随 RunState 跨图累计。
 
 ## 七、统一键位规划表（新增功能前先查此表，严禁撞键）
 
-现有键位核查（`GameInput.cs` 与 `HubDirector`）：
-- `WASD / 方向键` 移动；`Mouse X/Y` 视角；`左键` 开火；`Space` 跳跃；
-- `1/2/3`（含小键盘）三选一选卡；`R` 重开（仅 `Phase.Dead`）；
-- `E` 交互（当前仅 `HubDirector` 用，`Arena` 中 `GameDirector` 未消费 `ReadInteractPressed`）；
-- `Tab` 天赋面板（当前营地使用；`TalentTreePanel.Toggle`）；`M` 营地选图面板 / `Arena` 内调试跳地图 2；`N` 调试下一图（`Arena` 与营地 M/N 调试逻辑之前修过回归，动键前先核对 `GameDirector`/`HubDirector` 中 `ReadDebugJumpPressed` 的实际调用点）。
+现有键位核查（`GameInput.cs` 与 `HubDirector`）：`WASD / 方向键` 移动；`Mouse X/Y` 视角；`左键` 开火；`Space` 跳跃；`1/2/3`（含小键盘）三选一选卡；`R` 重开（仅 `Phase.Dead`）；`E` 交互（当前仅 `HubDirector` 消费，`Arena` 中 `GameDirector` 未消费 `ReadInteractPressed`）；`Tab` 天赋面板（`TalentTreePanel.Toggle`，当前营地使用）；`M` 营地选图面板 / `Arena` 内调试跳地图 2；`N` 调试下一图（`Arena` 与营地 M/N 调试逻辑修过回归，动键前先核对 `GameDirector`/`HubDirector` 中 `ReadDebugJumpPressed` 的实际调用点）。
 
 | 按键 | 功能 | 所属模块 | 冲突处理说明 |
 |---|---|---|---|
 | `WASD` / `Space` / `左键` | 移动 / 跳跃 / 开火 | 已有 | 不动 |
-| **`Shift`**（左/右均可） | **冲刺闪避** | C1 | 无冲突，标准动作键 |
-| **`鼠标右键`**（按住） | **精瞄 ADS**（非近战枪械） | C2 | 无冲突（`GetMouseButton(1)` 此前未使用） |
-| **`F`** | **主动装备 / 技能释放** | B5 | 无冲突（离 WASD 近，比 Q 更顺手；Q 留给重掷） |
+| **`Shift`**（左/右均可） | **冲刺闪避** | 已有 | 无冲突，标准动作键 |
+| **`鼠标右键`**（按住） | **精瞄 ADS**（非近战枪械） | 已有 | 无冲突（`GetMouseButton(1)` 此前未使用） |
+| **`F`** | **主动装备 / 技能释放** | 已有 | 无冲突（离 WASD 近，比 Q 更顺手；Q 留给重掷） |
 | **`滚轮`**（主）/ `C`（备选） | **主副武器切换** | B2 | 避开 `1/2/3`（三选一选卡占用）；仅在 `Phase == Fighting` 且非面板打开时响应 |
-| **`Q`** | **重掷三选一** | A2 | 仅 `Phase.Upgrade` 且当前不是「指挥权柄」模式时响应 |
+| **`Q`** | **重掷三选一** | 已有 | 仅 `Phase.Upgrade` 且当前不是「指挥权柄」模式时响应 |
 | **`4 / 5 / 6`**（选卡时）或卡片锁定小框 | **锁定对应卡位（1/2/3 号位）参与重掷** | E2（锁定重掷） | 仅三选一打开时有效，平时不占用 |
 | `R` | 活着且非面板：换弹（若做 C3）；死亡时：回营地重开 | C3 / 已有 | 用 `CurrentPhase == Phase.Dead` 与 `Phase == Fighting` 严格隔离 |
-| `E` | **场景交互**（开箱、行脚商展示台、铁砧台、武器架拿枪、裂隙门、角色雕像、契约石碑、靶场说明牌） | E2/E4/A3/F4/F2 | 统一由一个「最近可交互物」管理器分发，**同帧只执行一次 `ReadInteractPressed()`**（注意不要 `GameDirector` 和 `HubDirector` 两边各读一次把「读一次即清」语义吃掉或漏触发——`Arena` 与 `Hub` 场景互斥不会同时存在两个 Director，安全） |
+| `E` | **场景交互**（开箱、行脚商展示台、铁砧台、武器架拿枪、裂隙门、角色雕像、契约石碑、靶场说明牌） | E2/E4/F4/F2 | 统一由一个「最近可交互物」管理器分发，**同帧只执行一次 `ReadInteractPressed()`**（注意不要 `GameDirector` 和 `HubDirector` 两边各读一次把「读一次即清」语义吃掉或漏触发——`Arena` 与 `Hub` 场景互斥不会同时存在两个 Director，安全） |
 | `G` | **波间整备阶段：立即开始下一波** | E2-0（波间整备） | 仅波间整备阶段响应，避免误触 |
 | `Tab` | 天赋树面板（营地）/ 本局构筑只读速览（局内，可选） | 已有 | 面板打开时 `GameplayEnabled = false` 并释放鼠标，关闭恢复；多面板互斥 |
 | `M` | 选择地图面板（营地） | 已有（选图） | **建议把 `Arena` 中的调试跳图 `M` / `N` 改掉**，避免正式玩家局内误触跳图破坏体验：调试跳图改为 **`F8`（跳下一图）/ `F9`（回第 1 图）/ `F10`（开关调试面板）**，仅在 `#if UNITY_EDITOR || DEVELOPMENT_BUILD` 或开关开启时响应。改动前检查现有测试是否引用了 M/N 键（之前 S640 用户专门报过 N/M 切地图回归，若用户习惯保留 N/M 调试键，则保留现状并在 HUD 角落标注调试提示，不强制改——**列为可选项，默认保留现有 N/M 行为以免回归**）。 |
@@ -844,7 +785,7 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
 
 ### 9.1 代码与项目技术栈约束
 
-- 引擎：Tuanjie `1.11.3`（2022.3.62t20 内核）、URP、**旧版 Input Manager（`UnityEngine.Input`）**，不要用 Input System 注入做正式输入（简报已记录其在编辑器读鼠标不可靠）。
+- 引擎：Tuanjie `1.11.3`（2022.3.62t20 内核）、URP、**旧版 Input Manager（`UnityEngine.Input`）**，不要用 Input System 注入做正式输入（其在编辑器读鼠标不可靠）。
 - 代码风格：中文 XML 注释、`sealed class`（除非设计为基类如 `EnemyBrainBase`）、字段 `private readonly` / `_camelCase`、显式类型（少用 `var`，项目现有风格显式类型为主）、Allman 大括号；注释讲「为什么」而非复述「是什么」；**不留未使用的 `using` / 私有字段**（避免 CS0169/CS0414/CS0108 warning）。
 - **新 `.cs` 文件离线编译必做**：`Assembly-CSharp.csproj` 被 git 忽略且由编辑器再生，离线 `dotnet build` 前必须手动把新建的 `.cs` 按 `<Compile Include="Assets\Scripts\...cs" />` 格式追加进 `.csproj`（只追加，不改其他内容；文件已删时不要留引用）。新目录如 `Progression/` 下的文件同样追加路径。
 - 离线编译命令：
@@ -854,7 +795,7 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
   ```
   必须 `0 个错误`，且尽量消掉自己引入的所有 warning（含 CS0108/CS0414/CS0169）。
 - 编辑器操作纪律：`tuanjie …` 命令只在主理人授权或担任 Leader 集成验证时使用；Swarm worker 默认不操作编辑器、不 `git commit`（除非主理人要求）、不改他人独占文件。
-- UGUI 陷阱：不使用 `"Knob"` 等内置精灵资源（Tuanjie 1.11.3 报错）；实心 `Image` 加 `Outline` 会整块盖住变成色块（迷宫简报踩过），描边用外层大一号 Image 做父物体、内层深色做子物体；面板网格图层 `pivot` 注意与 `MazeGrid` 原点对齐。
+- UGUI 陷阱：不使用 `"Knob"` 等内置精灵资源（Tuanjie 1.11.3 报错）；实心 `Image` 加 `Outline` 会整块盖住变成色块，描边用外层大一号 Image 做父物体、内层深色做子物体；面板网格图层 `pivot` 注意与 `MazeGrid` 原点对齐。
 - 字体：TMP 使用现有 LiberationSans + NotoSansSC 中文回退，**新增任何生僻中文或特殊符号（如 🏆 emoji、◆、× 等）前，先确认字形图集里有没有**——冲刺 4 已经踩过「幽影林苑」和「选择地图」中文乱码/缺字形问题并专门补过中文字形图集（见提交 `90b8bcc`、`8a2d67e`）。**避免在 UI 文案里用 Emoji（🏆、🔥 等），一律用纯中文 + 常用 ASCII/中文标点（【】、·、×、+、-）**，或者新增字形后先跑字体图集更新流程。本文里提到的「🏆」仅是文档示意，游戏内实际文案写「新内容解锁：XXX」即可。
 
 ### 9.2 伤害、状态与钩子的防坑规则
@@ -864,14 +805,14 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
    - `EnemyHealth` 若加伤害修正委托（装甲词缀、盾卫减伤、超导减甲、Boss 狂暴受伤倍率），同样由 `EnemyHealth` 内部维护一组修正列表或统一计算函数按顺序结算，不要多个脚本各自 `health.DamageModifier = ...` 互相覆盖。
 2. **防递归与防自激**：溅射打溅射、冲击波击杀触发冲击波、反弹子弹再反弹、子母弹分裂子母弹等**必须有深度上限（`depth` 参数或静态重入计数 `if (_resolvingChain) return;`）**。建议给 `PlayerWeapon` / `AreaDamage` 的伤害调用链传一个轻量 `DamageContext`（或简单的 `[ThreadStatic]`/实例级 `int _procDepth` 计数器 + `bool isProc` 标记）：由「触发/溅射/召唤物/DoT/连锁」造成的派生伤害默认 **不再触发新的命中类派生效果（不触发溅射、不触发冲击波、不触发元素附加，除非明确设计允许且限制深度 ≤ 1～2）**——既防无限循环，也防满屏卡顿时特效爆炸。这一条在写 B3 进化、C4 超频、D1 分裂/易爆、B1 元素反应时尤其重要。
 3. **账本一致（`WaveSpawner`）**：主战场波次里的怪必须计入 `WaveSpawner` 账本（正常队列刷出、`SpawnReinforcements`、`Register`）；**非波次实体（营地假人、挑战房远端怪、召唤分身诱饵、可破坏裂缝墙、元素桶）绝不 `Register` 进主波次 `_alive`**，否则卡死清波。凡是替代“清光所有怪”作为胜利条件的波次（D4 占点/生存/斩首），清场时必须用不触发死亡掉落与自爆回调的方式移除残余怪。
-4. **攻击来源与无敌帧**：`PlayerHealth.TakeDamage` 统一处理 `Invulnerable` 短路（冲刺 C1、护盾全吸收判定、护甲 `Armor` 减免后扣血、`Damaged` 事件在护盾全吸收时也会触发传 0——订阅 `PlayerHealth.Damaged` 做统计或反伤时要判 `actualDamage > 0f`，否则护盾全吸收会误触发背水/反击！——核实冲刺 4 简报集成修正第 10 条：「`PlayerHealth.Damaged` 参数是护甲结算、护盾吸收之后实际扣除的生命（护盾全额吸收时为 0），每次受击都会触发」。因此：
+4. **攻击来源与无敌帧**：`PlayerHealth.TakeDamage` 统一处理 `Invulnerable` 短路（冲刺、护盾全吸收判定、护甲 `Armor` 减免后扣血、`Damaged` 事件在护盾全吸收时也会触发传 0——订阅 `PlayerHealth.Damaged` 做统计或反伤时要判 `actualDamage > 0f`，否则护盾全吸收会误触发背水/反击！——`PlayerHealth.Damaged` 参数是护甲结算、护盾吸收之后实际扣除的生命（护盾全额吸收时为 0），每次受击都会触发」。因此：
    - 「受伤反伤/诅咒受伤扣血」若希望护盾吸收也算受击（如 D2 无伤试炼、E4 诅咒宝箱），订阅 `Damaged`（每次受击都触发）即可；
    - 若希望“掉血才触发”（如反震直觉掉血反震），判断参数 `amount > 0f`。两者语义不同，写卡片描述时写清楚是「受击时」还是「生命受损时」。）
 
 ### 9.3 跨图、场景重载与 `RunState` 持久化规范
 
 - 任何本局有效、跨图应保留的数据，必须：**① 加进 `RunState` 字段 → ② 在 `GameDirector.CaptureTo` 写入 → ③ 在 `GameDirector.RestoreFrom` 恢复**。
-- **顺序铁律**（沿用冲刺 4 简报第 5 节修正）：`GameDirector.Awake` 顺序为 `arena.Build` → `spawner.SetMap` → `SpawnPlayer` → `RestoreFrom(run)`（先恢复快照）→ `if (!run.TalentsApplied) { TalentTree.ApplyTo(this); run.TalentsApplied = true; }`（天赋只在开局加一次，不在每次切图重加）。新的**只加一次型**开局修正（如灵佑一次性加属性）应通过 `RunState` 直接恢复修正后的快照或记录 `XxxApplied` 标记防切图重复叠加；而**每次 Awake 都需重挂的实例权重/组件引用**（如 `WeaponUpgradeCardWeightMultiplier` 天赋倍数）按现有惯例每次 `Awake` 重设实例属性、不进存档。
+- **顺序铁律**：`GameDirector.Awake` 顺序为 `arena.Build` → `spawner.SetMap` → `SpawnPlayer` → `RestoreFrom(run)`（先恢复快照）→ `if (!run.TalentsApplied) { TalentTree.ApplyTo(this); run.TalentsApplied = true; }`（天赋只在开局加一次，不在每次切图重加）。新的**只加一次型**开局修正（如灵佑一次性加属性）应通过 `RunState` 直接恢复修正后的快照或记录 `XxxApplied` 标记防切图重复叠加；而**每次 Awake 都需重挂的实例权重/组件引用**（如 `WeaponUpgradeCardWeightMultiplier` 天赋倍数）按现有惯例每次 `Awake` 重设实例属性、不进存档。
 - **ScriptableObject 只读纪律**：`MapDefinition`、`WaveTable`、`MapTheme`、`MazeLayout` 资产在运行时**只读**。路线修正（E3）、Heat 词条（F2）、天赋封印等需要临时改地图参数或天赋效果时，用运行时倍率配置对象或 `Instantiate` 克隆副本，绝不直接改资产字段（否则编辑器退出后资产被永久改脏）。
 - `RunState` 的 `Stacks` / `BuffOrder` 以 `UpgradeDefinition` 实例引用为键：所有卡牌（通用、专有、进化、装备卡、月相卡、觉醒卡）都必须由 `UpgradeCatalog` 在静态初始化时创建并保证跨场景引用不变；运行时临时生成的纯描述选项（如核心灵佑三选一）**不要**放进 `Stacks` 字典，单独用 `CoreRelicId` 字符串存 `RunState` 最稳妥。
 
@@ -888,10 +829,10 @@ A1+B1+B3 扩充奖励池 ──► F1 横向解锁池（有足够新卡/新枪�
 
 ## 十、后续可补充的深化方向（备忘池，暂未编号）
 
-这些点子本次不急着立项，等前 28 项推进一部分、观察试玩反馈后再决定是否单独立项：
+这些点子本次不急着立项，等上述 23 项推进一部分、观察试玩反馈后再决定是否单独立项：
 
-1. **本地双人 / 联机合作（Co-op）**：枪火与 RoR2 联机价值高，但本项目现有代码大量依赖单例 `GameDirector.Instance`、单玩家 `PlayerHealth` 引用（如 `EnemyController` 直接调 `game.PlayerHealth`）、本地鼠标视角独占，改造成联机工作量巨大（L 级以上，涉及网络同步架构重做），**不建议当前阶段碰**。若未来想尝鲜“本地双人同屏/分屏”也需重构目标选择，优先级放低。
-2. **武器皮肤与涂装系统**：`WeaponTierVisual` 已能做外观配件变化，后续可用纯材质/颜色与枪口挂件做关卡挑战奖励涂装（配合 F1/F2 Heat 里程碑奖励，解锁 Heat 8 / Heat 16 专属枪涂装），成本低、收藏欲强。
-3. **环境陷阱与机关房间扩展**：地刺阵、旋转激光、岩浆喷口（哈迪斯「Heightened Security」词条就是强化陷阱伤害——若后续做陷阱机关，Heat 里可以把陷阱伤害联动起来）。迷宫图加少量可预警的陷阱格（地面先闪黄光 0.8s 再弹刺）能丰富迷宫赶路乐趣。
-4. **Boss 连战模式（Boss Rush）**：营地石门旁加第二个传送门或选图面板里加一个「Boss 车轮战」选项：连续打 3 图 3 个 Boss（每场之间给一次整备商店与三选一，不回满血），3 个全杀通关给专属徽章与解锁点——复用现有 Boss 生成与 `RunState` 流程，成本低且很适合硬核玩家。
-5. **天气与时间视觉变化**：纯氛围增强（赤砂图间歇沙尘暴降低远距视野但给风系移速、幽影林苑萤火/落叶粒子、冰原飘雪粒子），对玩法数值影响小，可在做美术打磨冲刺时顺带加。
+1. **本地双人 / 联机合作（Co-op）**：枪火与 RoR2 联机价值高，但现有代码大量依赖单例 `GameDirector.Instance`、单玩家 `PlayerHealth` 引用（如 `EnemyController` 直接调 `game.PlayerHealth`）、本地鼠标视角独占，改造成本 L 级以上（含网络同步架构重做），**不建议当前阶段碰**；未来想尝鲜本地分屏也需重构目标选择。
+2. **武器皮肤与涂装系统**：`WeaponTierVisual` 已能做外观配件变化，后续可用纯材质/颜色与枪口挂件做关卡挑战奖励涂装（配合 F1/F2 Heat 里程碑，解锁 Heat 8 / Heat 16 专属涂装），成本低、收藏欲强。
+3. **环境陷阱与机关房间扩展**：地刺阵、旋转激光、岩浆喷口（哈迪斯 Heightened Security 即强化陷阱伤害，Heat 可联动）；迷宫图可加少量可预警陷阱格（地面先闪黄光 0.8s 再弹刺）。
+4. **Boss 连战模式（Boss Rush）**：营地石门旁加第二个传送门或选图面板加「Boss 车轮战」选项：连打 3 图 3 个 Boss（每场之间给一次整备商店与三选一，不回满血），全杀给专属徽章与解锁点——复用现有 Boss 生成与 `RunState` 流程，成本低。
+5. **天气与时间视觉变化**：纯氛围增强（赤砂图间歇沙尘暴降低远距视野但给风系移速、幽影林苑萤火/落叶粒子、冰原飘雪），对玩法数值影响小，可在美术打磨冲刺顺带加。

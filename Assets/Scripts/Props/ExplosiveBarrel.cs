@@ -52,7 +52,8 @@ namespace RogueTPS.Props
             Vector3 center = _collider != null ? _collider.bounds.center : transform.position;
             if (_collider != null) _collider.enabled = false;
 
-            PropStats.EnemiesDamagedByExplosions += AreaDamage.Apply(center, explosionRadius, explosionDamage, DamageTarget.Enemies);
+            PropStats.EnemiesDamagedByExplosions += AreaDamage.Apply(center, explosionRadius, explosionDamage, DamageTarget.Enemies,
+                source: DamageSourceTag.Explosion);
             ImpactFlash.Spawn(center, explosionRadius * 0.4f);
             Destroy(gameObject);
         }

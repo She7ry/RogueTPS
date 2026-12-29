@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using RogueTPS.Maps;
+using RogueTPS.Props;
 using UnityEngine;
 
 namespace RogueTPS.Arena
@@ -151,6 +152,17 @@ namespace RogueTPS.Arena
             var physRooms = new List<RoomRect>(rooms.Count);
             for (int i = 0; i < rooms.Count; i++) physRooms.Add(ToPhysicalRoom(rooms[i], corridorWidth));
 
+            // E5：在远离出生点的内圈墙格里挖 1 间 2×2 隐藏密室；入口格初始仍不可走，由裂缝墙打爆后开放。
+            bool hasSecretRoom = TryFindSecretRoom(physOpen, physColumns, physRows, physRooms,
+                out int secretX, out int secretZ, out int secretEntryX, out int secretEntryZ);
+            if (hasSecretRoom)
+            {
+                physOpen[secretX + secretZ * physColumns] = true;
+                physOpen[(secretX + 1) + secretZ * physColumns] = true;
+                physOpen[secretX + (secretZ + 1) * physColumns] = true;
+                physOpen[(secretX + 1) + (secretZ + 1) * physColumns] = true;
+            }
+
             Vector3 origin = new Vector3(-(physColumns - 1) * cellSize * 0.5f, 0f, -(physRows - 1) * cellSize * 0.5f);
             RoomRect startRect = physRooms[0];
             RoomRect bossRect = physRooms[1];
@@ -172,6 +184,7 @@ namespace RogueTPS.Arena
                     if (physOpen[cx + cz * physColumns]) grid.SetWalkable(cx, cz, true);
                 }
             }
+            if (hasSecretRoom) grid.SetWalkable(secretEntryX, secretEntryZ, false);
             for (int i = 0; i < physRooms.Count; i++)
             {
                 RoomRect rect = physRooms[i];
@@ -215,9 +228,110 @@ namespace RogueTPS.Arena
             Physics.SyncTransforms();
             MazeGrid.Register(grid);
 
+            if (hasSecretRoom)
+            {
+                var roomCells = new[]
+                {
+                    new Vector2Int(secretX, secretZ),
+                    new Vector2Int(secretX + 1, secretZ),
+                    new Vector2Int(secretX, secretZ + 1),
+                    new Vector2Int(secretX + 1, secretZ + 1),
+                };
+                Vector3 roomCenter = (grid.CellToWorld(secretX, secretZ) + grid.CellToWorld(secretX + 1, secretZ)
+                    + grid.CellToWorld(secretX, secretZ + 1) + grid.CellToWorld(secretX + 1, secretZ + 1)) * 0.25f;
+                Vector3 entryCenter = grid.CellToWorld(secretEntryX, secretEntryZ);
+                ExtraMazeSecrets.Register(new Vector2Int(secretEntryX, secretEntryZ), roomCells, entryCenter, roomCenter, cellSize);
+            }
+
             playerSpawn = startWorld + Vector3.up * 0.1f;
             exitPosition = exitWorld;
             return grid;
+        }
+
+        /// <summary>
+        /// 找一块 2×2 的全墙格：在内圈（不贴最外圈）、不接触出生房/Boss 房及其相邻格、
+        /// 且只有 1 个格与外部已有走廊相邻（作为唯一入口，由裂缝墙封住）；优先离出生点最远的一块。
+        /// </summary>
+        private static bool TryFindSecretRoom(bool[] open, int columns, int rows, List<RoomRect> physRooms,
+            out int roomX, out int roomZ, out int entryX, out int entryZ)
+        {
+            roomX = roomZ = entryX = entryZ = 0;
+            if (physRooms == null || physRooms.Count == 0) return false;
+            RoomRect start = physRooms[0];
+            RoomRect boss = physRooms.Count > 1 ? physRooms[1] : start;
+            int bestScore = -1;
+            bool found = false;
+
+            for (int cz = 2; cz <= rows - 4; cz++)
+            {
+                for (int cx = 2; cx <= columns - 4; cx++)
+                {
+                    bool blocked = false;
+                    for (int dz = 0; dz <= 1 && !blocked; dz++)
+                    {
+                        for (int dx = 0; dx <= 1; dx++)
+                        {
+                            int x = cx + dx;
+                            int z = cz + dz;
+                            if (open[x + z * columns]) { blocked = true; break; }
+                            if (NearRoom(x, z, start, 1) || NearRoom(x, z, boss, 1)) { blocked = true; break; }
+                        }
+                    }
+                    if (blocked) continue;
+
+                    int boundaryOpenCount = 0;
+                    int candidateEntryX = -1;
+                    int candidateEntryZ = -1;
+                    for (int dz = 0; dz <= 1; dz++)
+                    {
+                        for (int dx = 0; dx <= 1; dx++)
+                        {
+                            int x = cx + dx;
+                            int z = cz + dz;
+                            if (HasOpenNeighborOutsideBlock(open, columns, rows, x, z, cx, cz))
+                            {
+                                boundaryOpenCount++;
+                                candidateEntryX = x;
+                                candidateEntryZ = z;
+                            }
+                        }
+                    }
+                    if (boundaryOpenCount != 1) continue;
+
+                    int startCenterX = start.X + start.Width / 2;
+                    int startCenterZ = start.Z + start.Height / 2;
+                    int score = Mathf.Abs(cx - startCenterX) + Mathf.Abs(cz - startCenterZ);
+                    if (score <= bestScore) continue;
+                    bestScore = score;
+                    roomX = cx;
+                    roomZ = cz;
+                    entryX = candidateEntryX;
+                    entryZ = candidateEntryZ;
+                    found = true;
+                }
+            }
+            return found;
+        }
+
+        private static bool NearRoom(int x, int z, RoomRect room, int margin)
+        {
+            return x >= room.X - margin && x <= room.MaxX + margin
+                && z >= room.Z - margin && z <= room.MaxZ + margin;
+        }
+
+        private static bool HasOpenNeighborOutsideBlock(bool[] open, int columns, int rows, int x, int z, int blockX, int blockZ)
+        {
+            int[] dx = { 1, -1, 0, 0 };
+            int[] dz = { 0, 0, 1, -1 };
+            for (int i = 0; i < 4; i++)
+            {
+                int nx = x + dx[i];
+                int nz = z + dz[i];
+                if (nx < 0 || nz < 0 || nx >= columns || nz >= rows) continue;
+                if (nx >= blockX && nx <= blockX + 1 && nz >= blockZ && nz <= blockZ + 1) continue;
+                if (open[nx + nz * columns]) return true;
+            }
+            return false;
         }
 
         /// <summary>递归回溯：只在奇数坐标的格子上走，两个奇数格之间的墙格顺手打通。</summary>

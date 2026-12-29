@@ -56,6 +56,9 @@ namespace RogueTPS.Maps
         [Tooltip("Boss 血量首次降到一半以下时是否召唤一次蜂群增援。")]
         public bool bossSummonOnHalfHealth;
 
+        [Tooltip("Boss 技能轮盘主题；Auto 按地图下标解析（0 冰封 / 1 赤砂 / 2 幽影）。")]
+        public BossSkillProfile bossSkillProfile = BossSkillProfile.Auto;
+
         [Header("场地")]
         [Tooltip("留空时用场景里 ArenaBuilder 的序列化字段。")]
         public MapTheme theme;

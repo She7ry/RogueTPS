@@ -21,6 +21,14 @@ namespace RogueTPS.Upgrades
         public float SplashRatioAdd;   // 比例：0.35 = 溅射伤害 +35%
         public int PelletPerMultishotAdd; // 绝对：每层多重射击额外弹丸数
 
+        // —— 冲刺 5A 专有 / 机制卡新增的绝对项（与比例层互不干扰）——
+        public int PelletCountAdd;        // 绝对：每次开火的弹丸数加成（双管齐发）
+        public float SpreadDegreesAdd;    // 绝对（度）：散布度数加成（双管齐发）
+        public float MeleeArcDegreesAdd;  // 绝对（度）：近战挥击弧加成（横扫千军）
+        public int MeleeMaxHitTargetsAdd; // 绝对：近战单次挥击命中上限加成（横扫千军）
+        public int PierceCountAdd;        // 绝对：额外穿透目标数（贯穿弹）
+        public float PierceRetentionAdd;  // 绝对：穿透伤害保留率加成（贯穿弹 +0.10）
+
         /// <summary>
         /// 把一张增益卡翻译成数值修正。只认武器数值类的效果（伤害、射速、散布、暴击率/暴击伤害、多重射击、
         /// 每层多重弹丸、击杀回血、击退、溅射）；玩家属性（生命上限、移速）、条件型、护盾/荆棘/护甲、
@@ -81,6 +89,12 @@ namespace RogueTPS.Upgrades
             SplashRadiusAdd += other.SplashRadiusAdd;
             SplashRatioAdd += other.SplashRatioAdd;
             PelletPerMultishotAdd += other.PelletPerMultishotAdd;
+            PelletCountAdd += other.PelletCountAdd;
+            SpreadDegreesAdd += other.SpreadDegreesAdd;
+            MeleeArcDegreesAdd += other.MeleeArcDegreesAdd;
+            MeleeMaxHitTargetsAdd += other.MeleeMaxHitTargetsAdd;
+            PierceCountAdd += other.PierceCountAdd;
+            PierceRetentionAdd += other.PierceRetentionAdd;
         }
 
         public void Clear()
@@ -97,6 +111,12 @@ namespace RogueTPS.Upgrades
             SplashRadiusAdd = 0f;
             SplashRatioAdd = 0f;
             PelletPerMultishotAdd = 0;
+            PelletCountAdd = 0;
+            SpreadDegreesAdd = 0f;
+            MeleeArcDegreesAdd = 0f;
+            MeleeMaxHitTargetsAdd = 0;
+            PierceCountAdd = 0;
+            PierceRetentionAdd = 0f;
         }
     }
 }

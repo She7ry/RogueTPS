@@ -44,11 +44,36 @@ namespace RogueTPS.Upgrades
         /// <summary>改装等级上限（GameDirector.MaxWeaponLevel）；达到后改装卡不再进候选。</summary>
         public int MaxWeaponLevel;
 
+        /// <summary>
+        /// 流派软定向倍率（1 = 关闭）：在"已按稀有度选出稀有度"之后的同稀有度池里，
+        /// 对玩家已持有同 Tag ≥2 层的卡把权重乘上它；不改变稀有度总权重。
+        /// </summary>
+        public float TagWeightMultiplier = 1f;
+
+        /// <summary>玩家当前是否持有主动装备（「自动释放协议」这类前置卡用）。</summary>
+        public bool HasEquipment;
+
+        /// <summary>是否允许月相 / 诅咒卡进入候选（仅 F2 祸福同箱、F3 月相池专用发牌时打开）。</summary>
+        public bool AllowCursed;
+
+        /// <summary>是否允许角色觉醒卡进入候选（仅 F4 觉醒三选一专用发牌时打开）。</summary>
+        public bool AllowAwakening;
+
+        /// <summary>忽略解锁/封存过滤（仅极端空池兜底或测试用，默认 false）。</summary>
+        public bool IgnoreUnlocks;
+
         public bool Allows(UpgradeDefinition candidate)
         {
             if (candidate == null) return false;
+            if (candidate.IsEvolution) return false; // 进化卡只由 GameDirector 的进化注入放进取舍
+            if (candidate.IsCoreRelic) return false; // 核心异能走开局专属三选一
+            if (candidate.IsOverclock) return false; // 超频卡只由 GameDirector 的武器超频注入
+            if (candidate.IsCursed && !AllowCursed) return false;
+            if (candidate.IsAwakening && !AllowAwakening) return false;
+            if (!IgnoreUnlocks && !candidate.IsAwakening
+                && !RogueTPS.Progression.UnlockManager.AllowsCard(candidate)) return false;
             if (Contains(Exclude, candidate)) return false;
-            if (BuffOnly && candidate.IsWeaponCard) return false;
+            if (BuffOnly && (candidate.IsWeaponCard || candidate.IsEquipment || candidate.IsCursed || candidate.IsAwakening)) return false;
             if (WeaponUpgradeOnly && !candidate.IsWeaponUpgrade) return false;
 
             // 改装卡：只认当前拿着的枪，且等级未满。
@@ -65,6 +90,12 @@ namespace RogueTPS.Upgrades
                 if (!met) return false;
             }
 
+            // 前置：需要已持有主动装备（自动释放协议）。
+            if (!IgnoreRequires && candidate.RequiresEquipment && !HasEquipment) return false;
+
+            // 前置：需要至少持有两种不同元素卡（反应炉心）。
+            if (!IgnoreRequires && candidate.RequiresTwoElements && CountElementCards() < 2) return false;
+
             // R1：玩家当前没有这类武器时，专有卡不进候选池。
             if (!IgnoreScope && candidate.Scope == UpgradeScope.Exclusive && !candidate.AppliesTo(CurrentWeaponType)) return false;
 
@@ -73,6 +104,25 @@ namespace RogueTPS.Upgrades
                 && Stacks.TryGetValue(candidate, out int stacks) && stacks >= candidate.MaxStacks) return false;
 
             return true;
+        }
+
+        private int CountElementCards()
+        {
+            if (Stacks == null) return 0;
+            int fire = 0;
+            int frost = 0;
+            int thunder = 0;
+            foreach (var pair in Stacks)
+            {
+                if (pair.Key == null || pair.Value <= 0) continue;
+                switch (pair.Key.Effect)
+                {
+                    case UpgradeEffect.FireBullet: fire = 1; break;
+                    case UpgradeEffect.FrostBullet: frost = 1; break;
+                    case UpgradeEffect.ThunderBullet: thunder = 1; break;
+                }
+            }
+            return fire + frost + thunder;
         }
 
         private static bool Contains(IReadOnlyList<UpgradeDefinition> list, UpgradeDefinition candidate)

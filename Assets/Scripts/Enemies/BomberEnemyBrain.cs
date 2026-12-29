@@ -1,5 +1,6 @@
 using RogueTPS.Combat;
 using RogueTPS.Fx;
+using RogueTPS.Game;
 using UnityEngine;
 
 namespace RogueTPS.Enemies
@@ -32,6 +33,20 @@ namespace RogueTPS.Enemies
         /// <summary>是否已经引爆。</summary>
         public bool HasExploded => _exploded;
 
+        /// <summary>爆炸半径（F2 连锁恐慌等契约修正后写入）。</summary>
+        public float ExplosionRadius
+        {
+            get => explosionRadius;
+            set => explosionRadius = Mathf.Max(0.5f, value);
+        }
+
+        /// <summary>引信时长（F2 连锁恐慌等契约修正后写入）。</summary>
+        public float FuseTime
+        {
+            get => fuseTime;
+            set => fuseTime = Mathf.Max(0.05f, value);
+        }
+
         /// <summary>按地图倍率缩放爆炸伤害（刷怪时调用一次）。</summary>
         public override void ScaleDamage(float scale)
         {
@@ -47,7 +62,8 @@ namespace RogueTPS.Enemies
 
             if (_armed)
             {
-                _fuseTimer -= dt;
+                float attackRate = Motor != null ? Motor.AttackRateMultiplier : 1f;
+                _fuseTimer -= dt * Mathf.Max(0.05f, attackRate);
                 _flashTimer -= dt;
                 if (_flashTimer <= 0f)
                 {
@@ -78,8 +94,28 @@ namespace RogueTPS.Enemies
             ImpactFlash.Spawn(transform.position + Vector3.up * 0.3f, explosionRadius);
 
             // 只伤玩家、不伤其它敌人；按水平距离判定（和原来一样），玩家已死时不会命中。
-            AreaDamage.Apply(transform.position, explosionRadius, explosionDamage, DamageTarget.Player,
-                exclude: Health, horizontalOnly: true);
+            GameDirector explosionGame = GameDirector.Instance;
+            if (explosionGame != null && explosionGame.PlayerTransform != null && explosionGame.PlayerHealth != null
+                && !explosionGame.PlayerHealth.IsDead)
+            {
+                Vector3 delta = explosionGame.PlayerTransform.position - transform.position;
+                delta.y = 0f;
+                if (delta.sqrMagnitude <= explosionRadius * explosionRadius)
+                {
+                    explosionGame.PlayerHealth.TakeDamage(
+                        explosionDamage * Mathf.Max(0f, explosionGame.PlayerHealth.ExplosionDamageTakenMultiplier),
+                        explosionGame.PlayerTransform.position);
+                }
+            }
+
+            // 被诱饵吸引过来引爆时，也把范围伤害结算到分身上。
+            DecoyTarget decoy = DecoyTarget.Current;
+            if (decoy != null && decoy.IsActive)
+            {
+                Vector3 toDecoy = decoy.transform.position - transform.position;
+                toDecoy.y = 0f;
+                if (toDecoy.magnitude <= explosionRadius) decoy.TakeDamage(explosionDamage);
+            }
 
             // 走和被打死一样的死亡流程（Died 事件、3 秒后销毁）。
             if (Health != null) Health.Kill();

@@ -1,5 +1,6 @@
 using RogueTPS.Audio;
 using RogueTPS.Game;
+using RogueTPS.Progression;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -59,8 +60,14 @@ namespace RogueTPS.Maps
         /// <summary>触发传送的水平半径（米）。</summary>
         public float TriggerRadius => triggerRadius;
 
+        /// <summary>E3：这扇光柱对应的路线修正（常规 / 险径 / 宝藏迷径 / 血战速推）。</summary>
+        public RouteModifier TargetRoute { get; private set; } = RouteModifier.Normal;
+
+        /// <summary>路线的中文标题（HUD 提示用）。</summary>
+        public string RouteTitle { get; private set; } = "常规推进";
+
         /// <summary>用代码搭一个入口并返回它的组件。</summary>
-        public static MapExit Create(Vector3 position, Color portalColor)
+        public static MapExit Create(Vector3 position, Color portalColor, RouteModifier route = RouteModifier.Normal, string routeTitle = null)
         {
             var root = new GameObject("MapExit");
             root.transform.position = position;
@@ -144,6 +151,8 @@ namespace RogueTPS.Maps
 
             var exit = root.AddComponent<MapExit>();
             exit.color = portalColor;
+            exit.TargetRoute = route;
+            exit.RouteTitle = string.IsNullOrEmpty(routeTitle) ? "常规推进" : routeTitle;
             exit._riseRoot = rise;
             exit._outerPillar = outerPillar;
             exit._innerPillar = innerPillar;
@@ -155,9 +164,11 @@ namespace RogueTPS.Maps
         }
 
         /// <summary>用入口预制体生成时调用：只设定触发参数，外观由预制体负责。</summary>
-        public void Configure(Color portalColor)
+        public void Configure(Color portalColor, RouteModifier route = RouteModifier.Normal, string routeTitle = null)
         {
             color = portalColor;
+            TargetRoute = route;
+            RouteTitle = string.IsNullOrEmpty(routeTitle) ? "常规推进" : routeTitle;
         }
 
         private void Update()
@@ -207,7 +218,7 @@ namespace RogueTPS.Maps
             if (to.sqrMagnitude > triggerRadius * triggerRadius) return;
 
             _consumed = true;
-            game.EnterExit();
+            game.EnterExit(TargetRoute);
         }
 
         private static Transform CreatePillar(string name, Transform parent, float radius, Material material)

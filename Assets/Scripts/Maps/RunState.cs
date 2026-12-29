@@ -48,6 +48,72 @@ namespace RogueTPS.Maps
         /// <summary>本局是否已经应用过天赋加成（每局只应用一次，切图不重复加）。</summary>
         public bool TalentsApplied;
 
+        /// <summary>冲刺可用充能数；-1 = 未记录（按满充能恢复）。</summary>
+        public int DashCharges = -1;
+        public float DashRechargeTimer;
+
+        /// <summary>主动装备（B5）：装备 ID、星级、主槽剩余冷却与各充能层计时。</summary>
+        public string EquipmentId;
+        public int EquipmentStars = 1;
+        public float EquipmentCooldownRemaining;
+        public float[] EquipmentChargeTimers;
+
+        /// <summary>核心异能（B4）：稳定 ID 与「本局是否已经展示过开局三选一」标记。</summary>
+        public string CoreRelicId;
+        public bool CoreRelicOffered;
+
+        /// <summary>局内货币「晶币」（E1）：当前钱包与累计获得（结算面板用）。</summary>
+        public int Coins;
+        public int CoinsEarned;
+
+        /// <summary>双武器槽（B2）：槽 0 主手 / 槽 1 副手，以及当前手持槽位；WeaponName 始终同步为当前手持枪。</summary>
+        public List<string> WeaponSlots;
+        public int ActiveWeaponSlot;
+
+        /// <summary>弹匣与换弹（C3）：各把枪剩余弹药与当前换弹剩余时间。</summary>
+        public Dictionary<string, int> WeaponAmmo;
+        public float ReloadRemaining;
+
+        /// <summary>武器超频（C4）：编码 "weaponName:overclockId" 的列表，跨图保留。</summary>
+        public List<string> OverclockKeys;
+
+        /// <summary>分支光柱路线（E3）：下一图待生效的路线修正与当前图已生效的路线修正。</summary>
+        public string PendingRouteModifier;
+        public string ActiveRouteModifier;
+
+        /// <summary>惩罚契约与规则变体试炼（F2）。ActivePactIds 编码 "id:tier"。</summary>
+        public int ActiveHeat;
+        public List<string> ActivePactIds;
+        public string ActiveChallengePackId;
+
+        /// <summary>角色战术原型与觉醒（F4）。</summary>
+        public string ArchetypeId;
+        public int PendingAwakenings;
+        public List<string> AwakeningIds;
+
+        /// <summary>本局统计（F6 结算回顾）：跨图累计，死亡/撤退后用于结算。</summary>
+        public float RunTime;
+        public int TotalKills;
+        public float TotalDamageDealt;
+        public float BestSingleHit;
+        public int BossesKilled;
+        public bool TalentSettled;
+        public bool RunEndedByRetreat;
+        public List<string> NewlyUnlockedIds;
+
+        /// <summary>本局起始地图下标（死亡面板「再来一局」直接重开起点图用）。</summary>
+        public int StartMapIndex;
+
+        /// <summary>F2 祸福同箱是否已发放开局卡组（每局一次）。</summary>
+        public bool FortuneBoxGranted;
+
+        /// <summary>F5 无尽每过一个 Boss 额外 +3 结算天赋点的累计值。</summary>
+        public int EndlessBossBonusPoints;
+
+        /// <summary>F2 囤货诅咒（HoardCurse）生命上限惩罚重算所需的基准上限与已扣值。</summary>
+        public float HoardBaseMaxHealth;
+        public float HoardAppliedPenalty;
+
         /// <summary>护盾 / 护甲 / 荆棘的跨图快照。</summary>
         public float MaxShield;
         public float Shield;
