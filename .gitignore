@@ -78,3 +78,9 @@ InitTestScene*.unity*
 # Codely local project data
 .codely-cli/
 .codely/
+
+# Local test artifacts
+/Assets/ShaderPreviewDemo/
+/Assets/ShaderPreviewDemo.meta
+/browser-test/
+/screenshots/
